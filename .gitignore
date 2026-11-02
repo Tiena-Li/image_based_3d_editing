@@ -1,0 +1,15 @@
+snap_gtr/pytorch3d-main
+snap_gtr/pytorch3d.zip
+results/
+
+/data/
+/results/
+__pycache__/
+*.py[cod]
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+.env
+.env.*
+!.env.example

@@ -1,0 +1,12 @@
+[submodule "ImageDream"]
+	path = ImageDream
+	url = https://github.com/bytedance/ImageDream.git
+	ignore = untracked
+[submodule "MV-Adapter"]
+	path = MV-Adapter
+	url = https://github.com/huanngzh/MV-Adapter.git
+	ignore = untracked
+[submodule "snap_gtr"]
+	path = snap_gtr
+	url = https://github.com/snap-research/snap_gtr.git
+	ignore = untracked
