@@ -49,6 +49,10 @@ CFG **5**, eta **0**; same camera setup as step 1.
 The **`, 3d asset` suffix** is appended even to empty text.
 Inputs are reference image and text only, not source views.
 
+Each run saves `metrics.json`: GPU, model-load time, inference time (conditioning
+through decoded CPU images), total time (excluding Python imports), and peak
+PyTorch allocated/reserved GPU memory across loading and inference, not whole-GPU usage.
+
 ## Batch and comparison
 
 ```bash

@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 import numpy as np
 import trimesh
+from PIL import Image
 
 GTR_ROOT = Path(__file__).resolve().parent.parent / "snap_gtr"
 sys.path.insert(0, str(GTR_ROOT))
@@ -81,6 +82,11 @@ def main(dataset, case_name, state):
     ])
     if result.returncode:
         raise click.ClickException(f"Blender failed (exit {result.returncode}).")
+    frames = Image.new("RGBA", (RESOLUTION * len(poses), RESOLUTION))
+    for index in range(len(poses)):
+        with Image.open(out_dir / f"rgb_{index:03d}.png") as view:
+            frames.paste(view.convert("RGBA"), (index * RESOLUTION, 0))
+    frames.save(out_dir / "frames.png")
     print(f"Rendered {mesh_file} to {out_dir}")
 
 

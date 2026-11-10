@@ -1,5 +1,7 @@
 """Generate four ImageDream views, optionally preserving regions of the source views."""
 import sys
+import json
+import time
 from pathlib import Path
 
 import click
@@ -46,7 +48,7 @@ def load_edit_mask(path):
 
 
 @click.command()
-@click.option("--dataset", type=click.Choice(["edithero"]), required=True)
+@click.option("--dataset", type=click.Choice(["edithero", "realworld"]), required=True)
 @click.option("--case", "case_name", required=True)
 @click.option("--ref_source", type=click.Choice(["own_render", "default_dataset"]), default="own_render", show_default=True)
 @click.option("--text", type=str, required=True)
@@ -55,6 +57,7 @@ def load_edit_mask(path):
 @click.option("--views_dir", type=click.Path(path_type=Path), help="Source views rgb_000..003 for masked editing")
 @click.option("--mask_dir", type=click.Path(path_type=Path), help="Edit masks mask_000..003 (white = edit)")
 def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mask_dir):
+    started = time.perf_counter()
     if Path(case_name).name != case_name or case_name == "..":
         raise click.BadParameter("use a case directory name, not a path", param_hint="--case")
     if Path(name).name != name or name == "..":
@@ -64,6 +67,8 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
     case_dir = Path("results") / dataset / case_name
     ref = (case_dir / "1_render_views/target/rgb_000.png" if ref_source == "own_render"
            else Path("data") / dataset / case_name / "target_views/view0_cond.png")
+    if dataset == "realworld":
+        ref = Path("data/realworld") / f"{case_name}.png"
     if not ref.is_file():
         raise click.ClickException(f"Reference image not found: {ref}")
     out_dir = case_dir / "2_imagedream" / name
@@ -71,11 +76,17 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
     num_frames = NUM_VIEWS + 1  # The last frame holds the reference, not an output view.
     device = "cuda"
     set_seed(23)
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    load_started = time.perf_counter()
 
     model = build_model(MODEL_NAME, config_path=CONFIG_PATH, ckpt_path=CKPT_PATH)
     model.device = device
     model.to(device).eval()
     sampler = DDIMSampler(model)
+    torch.cuda.synchronize()
+    load_seconds = time.perf_counter() - load_started
+    inference_started = time.perf_counter()
     uc = model.get_learned_conditioning([NEG_TEXT]).to(device)
 
     ref_tensor, ref_pil = load_rgb(ref) # ref_tensor for VAE encoding, ref_pil for ImageDream conditioning
@@ -106,11 +117,29 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
         out = model.decode_first_stage(samples)
         out = (255 * ((out + 1) / 2).clamp(0, 1).permute(0, 2, 3, 1)).cpu().numpy().astype(np.uint8)
 
+    torch.cuda.synchronize()
+    inference_seconds = time.perf_counter() - inference_started
     views = out[:NUM_VIEWS]
     for index, view in enumerate(views):
         Image.fromarray(view).save(out_dir / f"gen_{index:03d}.png")
     Image.fromarray(np.concatenate(views, axis=1)).save(out_dir / "frames.png")
+    metrics = {
+        "gpu": torch.cuda.get_device_name(),
+        "torch_version": torch.__version__,
+        "reference": str(ref),
+        "prompt": text + ", 3d asset",
+        "seed": 23,
+        "camera_elevation": camera_elev,
+        "masked_editing": mask_dir is not None,
+        "model_load_seconds": round(load_seconds, 3),
+        "inference_seconds": round(inference_seconds, 3),
+        "total_seconds": round(time.perf_counter() - started, 3),
+        "peak_allocated_gib": round(torch.cuda.max_memory_allocated() / 1024**3, 3),
+        "peak_reserved_gib": round(torch.cuda.max_memory_reserved() / 1024**3, 3),
+    }
+    (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
     print(f"Saved {NUM_VIEWS} views to {out_dir}")
+    print(json.dumps(metrics, indent=2))
 
 
 if __name__ == "__main__":
