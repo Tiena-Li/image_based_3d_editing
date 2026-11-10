@@ -1,14 +1,5 @@
-snap_gtr/pytorch3d-main
-snap_gtr/pytorch3d.zip
-results/
-
-/data/
-/results/
 __pycache__/
-*.py[cod]
-*.pt
-*.pth
-*.ckpt
+
 *.safetensors
 .env
 .env.*
@@ -32,22 +23,4 @@ __pycache__/
 snap_gtr/pytorch3d-main/
 snap_gtr/pytorch3d.zip
 
-# Local data, checkpoints, caches and generated files
-/data/
-/results/
-**/ckpts/
-**/checkpoints/
-**/release_models/
-**/outputs/
-**/outputs-*/
-**/wandb/
-**/__pycache__/
-*.py[cod]
-*.pt
-*.pth
-*.ckpt
-*.safetensors
-snap_gtr/pytorch3d-main/
-snap_gtr/pytorch3d.zip
-snap_gtr/examples/cute_horse/cam_*.txt
-snap_gtr/examples/cute_horse/rgb_*.png
+.vscode/

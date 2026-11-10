@@ -1,85 +1,87 @@
-"""
-Render a vertex-colored mesh at fixed multi-view cameras and write GTR input (rgb_*.png + cam_*.txt).
-
-Camera presets share GTR's world frame (y up, azimuth 0 at +z):
-  imagedream: elevation 5, azimuth 0/90/180/270
-  zero123pp:  elevation 20/-10, azimuth 30/90/150/210/270/330 (same as snap_gtr/scripts/prepare_mv.py)
-"""
-import math
+"""Render the source or target model from the four fixed ImageDream cameras."""
+import shutil
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import click
 import numpy as np
-import torch
-from PIL import Image
+import trimesh
 
 GTR_ROOT = Path(__file__).resolve().parent.parent / "snap_gtr"
 sys.path.insert(0, str(GTR_ROOT))
 sys.path.insert(0, str(GTR_ROOT / "scripts"))
+sys.path.insert(0, str(GTR_ROOT.parent / "ImageDream/extern/ImageDream"))
 
-from prepare_mv import prepare_cameras  # noqa: E402
-from data.dataset_utils import load_camera, get_projection_matrix_np, invert_transform_np  # noqa: E402
-from utils.mesh_utils import load_mesh  # noqa: E402
-from utils.render_utils import NVDiffRasterizerContext  # noqa: E402
+from prepare_mv import fov_to_intrinsic, save_camera  # noqa: E402
+from imagedream.camera_utils import get_camera  # noqa: E402
 
+RESOLUTION = 256
+FOV = 30.0
+RADIUS = 4.0
+AZIMUTHS = (15, 105, 195, 285)
+ELEVATION = 40
 PRESETS = {
-    "imagedream": dict(elevation=[5] * 4, azimuth=[0, 90, 180, 270]),
-    "zero123pp": dict(elevation=[20, -10, 20, -10, 20, -10], azimuth=[30, 90, 150, 210, 270, 330]),
+    "imagedream": dict(elevation=[ELEVATION] * len(AZIMUTHS), azimuth=AZIMUTHS),
+    "zero123pp": dict(elevation=[20, -10] * 3, azimuth=[30, 90, 150, 210, 270, 330]),
 }
 
 
-def camera_to_mvp(cam_file):
-    """Same conventions as load_eval_data in snap_gtr/scripts/inference.py"""
-    cam_ext, fx, fy, cx, cy, height, width = load_camera(cam_file)
-    fovx_deg = math.degrees(math.atan(width / 2 / fx) * 2)
-    fovy_deg = math.degrees(math.atan(height / 2 / fy) * 2)
-    proj_mtx = get_projection_matrix_np(fovx_deg, fovy_deg, near_clip=0.1, far_clip=100.0)
-    opengl_c2w = np.linalg.inv(cam_ext)
-    opengl_c2w[:3, 1:3] *= -1
-    m2v = torch.FloatTensor(invert_transform_np(opengl_c2w))
-    return torch.as_tensor(proj_mtx, dtype=torch.float32) @ m2v
-
-
 @click.command()
-@click.option("--mesh", "mesh_file", type=str, required=True, help="Vertex-colored mesh (e.g. GTR mesh.obj)")
-@click.option("--out_dir", type=str, required=True, help="Output dir for rgb_*.png and cam_*.txt")
-@click.option("--preset", type=click.Choice(list(PRESETS)), default="imagedream")
-@click.option("--res", type=int, default=256, help="Render resolution")
-@click.option("--fov", type=float, default=30.0)
-@click.option("--radius", type=float, default=4.0)
-def main(mesh_file, out_dir, preset, res, fov, radius):
-    out_dir = Path(out_dir)
+@click.option("--dataset", type=click.Choice(["edithero"]), required=True)
+@click.option("--case", "case_name", required=True)
+@click.option("--state", type=click.Choice(["source", "target"]), default="source", show_default=True)
+def main(dataset, case_name, state):
+    if Path(case_name).name != case_name or case_name == "..":
+        raise click.BadParameter("use a case directory name, not a path", param_hint="--case")
+    case_dir = Path("data") / dataset / case_name
+    turns = sorted(case_dir.glob("turn[0-9][0-9].glb"))
+    if len(turns) != 2 or int(turns[1].stem[4:]) != int(turns[0].stem[4:]) + 1:
+        raise click.ClickException(f"Expected two consecutive GLB turns in {case_dir}. Run step 0 first.")
+    source, target = turns
+    mesh_file = source if state == "source" else target
+    blender = shutil.which("blender")
+    if blender is None:
+        raise click.ClickException("Blender is required; add its executable to PATH.")
+    hdri = GTR_ROOT.parent / "data/edithero_lighting/studio.exr"
+    if not hdri.is_file():
+        raise click.ClickException(f"Missing EditHero HDRI: {hdri}")
+    out_dir = Path("results") / dataset / case_name / "1_render_views" / state
     out_dir.mkdir(parents=True, exist_ok=True)
-    elevation, azimuth = PRESETS[preset]["elevation"], PRESETS[preset]["azimuth"]
-    num_views = len(azimuth)
+    bounds = np.stack([trimesh.load(path, force="scene").bounds for path in turns])
+    lower, upper = bounds[:, 0].min(axis=0), bounds[:, 1].max(axis=0)
+    center = (lower + upper) / 2
+    radius = np.linalg.norm(upper - lower) / 2
+    if not np.isfinite(radius) or radius <= 0:
+        raise click.ClickException("Invalid model bounds.")
+    # Fit a shared bounding sphere inside every perspective view with margin.
+    scale = 0.85 * RADIUS * np.sin(np.radians(FOV / 2)) / radius
+    framing = out_dir / "framing.json"
+    framing.write_text(json.dumps({"center": center.tolist(), "scale": float(scale)}, indent=2) + "\n")
+    poses = get_camera(
+        len(AZIMUTHS), elevation=ELEVATION, azimuth_start=AZIMUTHS[0], azimuth_span=360,
+        blender_coord=False, extra_view=False,
+    ).numpy().reshape(-1, 4, 4)
+    intrinsic = fov_to_intrinsic(FOV, RESOLUTION, RESOLUTION)
+    for index, pose in enumerate(poses):
+        pose = pose.astype(np.float64)
+        pose[:3, 3] *= RADIUS
+        # GTR stores OpenCV extrinsics; get_camera returns OpenGL poses here.
+        pose[:3, 1:3] *= -1
+        save_camera(out_dir / f"cam_{index:03d}.txt", intrinsic, np.linalg.inv(pose),
+                    size=(RESOLUTION, RESOLUTION))
 
-    prepare_cameras(
-        str(out_dir), fov, (res, res),
-        theta_list=[90 - e for e in elevation],
-        phi_list=[90 - a for a in azimuth],
-        radius_list=[radius] * num_views,
-    )
-
-    mesh = load_mesh(mesh_file)
-    device = torch.device("cuda")
-    v = torch.from_numpy(np.array(mesh.vertices, dtype=np.float32)).contiguous().to(device)
-    f = torch.from_numpy(np.array(mesh.faces, dtype=np.int32)).contiguous().to(device)
-    vc = torch.from_numpy(np.array(mesh.visual.vertex_colors, dtype=np.float32) / 255.0).contiguous().to(device)
-
-    mvp = torch.stack([camera_to_mvp(out_dir / f"cam_{i:03d}.txt") for i in range(num_views)]).to(device)
-    ctx = NVDiffRasterizerContext(device=device)
-    v_clip = ctx.vertex_transform(v, mvp)
-    rast, _ = ctx.rasterize(v_clip, f, (res, res))
-    rgb, _ = ctx.interpolate(vc[:, :3].contiguous(), rast, f)
-    alpha = (rast[..., 3:] > 0).float()
-    rgba = torch.cat([rgb, alpha], dim=-1)
-    rgba = ctx.antialias(rgba, rast, v_clip, f).clamp(0, 1)
-    rgba = (rgba.cpu().numpy() * 255.0).astype(np.uint8)
-
-    for i in range(num_views):
-        Image.fromarray(rgba[i], mode="RGBA").save(out_dir / f"rgb_{i:03d}.png")
-    print(f"Saved {num_views} views ({preset}) to {out_dir}")
+    renderer = Path(__file__).resolve().with_name("render_glb_blender.py")
+    cameras = [str(out_dir.resolve() / f"cam_{index:03d}.txt") for index in range(len(poses))]
+    result = subprocess.run([
+        blender, "--background", "--factory-startup", "--python-exit-code", "1",
+        "--python", str(renderer), "--", str(mesh_file.resolve()), str(hdri),
+        str(framing.resolve()), *cameras,
+    ])
+    if result.returncode:
+        raise click.ClickException(f"Blender failed (exit {result.returncode}).")
+    print(f"Rendered {mesh_file} to {out_dir}")
 
 
 if __name__ == "__main__":
