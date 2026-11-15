@@ -9,7 +9,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 
-def render(mesh_path, hdri_path, framing_path, camera_paths):
+def render(mesh_path, hdri_path, framing_path, camera_paths, mask_node=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=mesh_path)
     framing = json.loads(Path(framing_path).read_text())
@@ -20,6 +20,13 @@ def render(mesh_path, hdri_path, framing_path, camera_paths):
         if obj.parent is None:
             obj.matrix_world = transform @ obj.matrix_world
     scene = bpy.context.scene
+    if mask_node is not None:
+        part = scene.objects.get(mask_node)
+        if part is None or part.type != "MESH":
+            raise ValueError(f"Missing mesh node: {mask_node}")
+        for obj in scene.objects:
+            if obj.type == "MESH" and obj != part:
+                obj.hide_render = True
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 24
     scene.cycles.use_denoising = True
@@ -63,4 +70,7 @@ def render(mesh_path, hdri_path, framing_path, camera_paths):
 
 if __name__ == "__main__":
     mesh, hdri, framing, *cameras = sys.argv[sys.argv.index("--") + 1:]
-    render(mesh, hdri, framing, cameras)
+    mask_node = None
+    if cameras[:1] == ["--mask-node"]:
+        _, mask_node, *cameras = cameras
+    render(mesh, hdri, framing, cameras, mask_node)

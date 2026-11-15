@@ -73,7 +73,7 @@ def main(dataset, case_name, state):
         save_camera(out_dir / f"cam_{index:03d}.txt", intrinsic, np.linalg.inv(pose),
                     size=(RESOLUTION, RESOLUTION))
 
-    renderer = Path(__file__).resolve().with_name("render_glb_blender.py")
+    renderer = Path(__file__).resolve().with_name("utils_render_glb_blender.py")
     cameras = [str(out_dir.resolve() / f"cam_{index:03d}.txt") for index in range(len(poses))]
     result = subprocess.run([
         blender, "--background", "--factory-startup", "--python-exit-code", "1",

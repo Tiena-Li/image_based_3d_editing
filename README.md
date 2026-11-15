@@ -65,3 +65,42 @@ Generation batches use `own_render_az15_elev40_{w_text,wo_text}`.
 The comparison has three rows: **GT / with description / empty description**.
 Use `--name <experiment-prefix>` to compare another pair of runs.
 Rerunning overwrites same-named outputs.
+
+## 5. Reproduce the figure-head experiments
+
+Run from the repository root. Render both models in step 1 and use only the first target render as the reference.
+
+### Editing options
+
+- `--dataset` and `--case` select the rendered inputs. `--source-views DIR` and `--new-image FILE` can be used for custom inputs.
+- `--solver`: `ddim-solver` (default), `miedit-solver` (SA-Solver), or `ddpm-solver` (reserved; not implemented).
+- SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. The figure-head masks are prepared automatically; for other cases, pass an aligned mask directory.
+- `--inversion-steps`, `--seed`, and `--out` set the step count, random seed, and output directory. Run `python tools/5_edit.py --help` for advanced options, including native single-image MIEdit (`--method miedit`).
+
+### Example runs
+
+```bash
+dataset=edithero
+case_name=figure_head_replace
+case_dir="results/$dataset/$case_name"
+edit() { PYTHONPATH=. python tools/5_edit.py --dataset "$dataset" --case "$case_name" --seed 42 --inversion-steps 27 "$@"; }
+
+# 01: SA source round trip (no target)
+edit --solver miedit-solver --source-only --out "$case_dir/01_4_source_roundtrip/sa"
+
+# 02: Four source views + one aligned target reference, no mask
+edit --solver ddim-solver --out "$case_dir/02_1_target_pure_ddim_vs_sa/ddim"
+edit --solver miedit-solver --out "$case_dir/02_1_target_pure_ddim_vs_sa/sa"
+
+# 03: Same SA settings, with the source/target union mask
+edit --solver miedit-solver --w-union-mask --out "$case_dir/03_1_target_pure_sa_gt_mask"
+
+# 04: Repeat 03 and save per-step clean predictions
+edit --solver miedit-solver --w-union-mask --save-clean-steps \
+  --out "$case_dir/04_1_target_pure_sa_gt_mask_every_step"
+
+# Target-only baseline: SA from random noise, without source views or a mask
+PYTHONPATH=. python tools/generate_target_only_sa.py --dataset "$dataset" --case "$case_name"
+```
+
+- Masked outputs: `edited_masked_*.png`. Per-step previews (04): `clean_steps/{pure,masked}/`.

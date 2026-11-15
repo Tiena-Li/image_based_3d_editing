@@ -4,8 +4,32 @@ One object, four target views. Uses its own matched time grid and a clean
 endpoint alpha=1. Do not pass its output to stock DDIMSampler.sample with
 a different grid. Inversion is approximate, not an exact numerical inverse.
 """
+import os
+from pathlib import Path
+
 import torch
 from tqdm.auto import tqdm
+
+
+IMAGEDREAM_MODEL = "sd-v2.1-base-4view-ipmv"
+
+
+def resolve_imagedream_root(root=None):
+    root = Path(root or os.environ.get("IMAGEDREAM_ROOT") or (
+        Path(__file__).resolve().parents[1] / "ImageDream/extern/ImageDream"
+    )).expanduser().resolve()
+    if not (root / "imagedream/camera_utils.py").is_file():
+        raise ValueError(f"ImageDream code not found under {root}; set --imagedream-root or IMAGEDREAM_ROOT")
+    return root
+
+
+def resolve_imagedream_checkpoint(root, checkpoint=None):
+    path = Path(checkpoint or os.environ.get("IMAGEDREAM_CHECKPOINT") or (
+        root / "release_models/ImageDream" / f"{IMAGEDREAM_MODEL}.pt"
+    )).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError(f"ImageDream checkpoint not found: {path}; set --imagedream-checkpoint or IMAGEDREAM_CHECKPOINT")
+    return path
 
 
 class ImageDreamDDIMInversion:
@@ -163,6 +187,7 @@ def generate_invert_edit(
     *,
     model=None,
     imagedream_root=None,
+    checkpoint=None,
     guidance=5.0,
     edit_guidance=None,
     generation_steps=50,
@@ -180,9 +205,7 @@ def generate_invert_edit(
     Use align_references when the edited reference extends the source canvas upward.
     imagedream_root (or IMAGEDREAM_ROOT) must contain the imagedream package.
     """
-    import os
     import sys
-    from pathlib import Path
     import numpy as np
     from PIL import Image
 
@@ -213,12 +236,8 @@ def generate_invert_edit(
 
     original = original.resize((256, 256), Image.Resampling.LANCZOS)
     replacement = replacement.resize((256, 256), Image.Resampling.LANCZOS)
-    root = imagedream_root or os.environ.get("IMAGEDREAM_ROOT")
-    if root:
-        root = Path(root).expanduser().resolve()
-        if not (root / "imagedream" / "camera_utils.py").is_file():
-            raise ValueError("imagedream_root must contain imagedream/camera_utils.py")
-        sys.path.insert(0, str(root))
+    root = resolve_imagedream_root(imagedream_root)
+    sys.path.insert(0, str(root))
     from imagedream.camera_utils import get_camera
     from imagedream.model_zoo import build_model
     from imagedream.ldm.models.diffusion.ddim import DDIMSampler
@@ -227,7 +246,8 @@ def generate_invert_edit(
     if model is None:
         if not torch.cuda.is_available():
             raise RuntimeError("This pipeline requires CUDA")
-        model = build_model("sd-v2.1-base-4view-ipmv").to("cuda:0").float().eval()
+        checkpoint = resolve_imagedream_checkpoint(root, checkpoint)
+        model = build_model(IMAGEDREAM_MODEL, ckpt_path=str(checkpoint)).to("cuda:0").float().eval()
     parameter = next(model.parameters())
     if parameter.device != torch.device("cuda:0") or parameter.dtype != torch.float32:
         raise ValueError("Pass a float32 model on cuda:0 (native sampler requirement)")
@@ -244,7 +264,7 @@ def generate_invert_edit(
     pixels = pixels.permute(2, 0, 1)[None].to(device)
     ref_z = model.encode_first_stage(pixels).mode() * model.scale_factor
     ip = model.get_learned_image_conditioning(original).repeat(5, 1, 1)
-    camera = get_camera(4, elevation=5, extra_view=True).to(device)
+    camera = get_camera(4, elevation=40, azimuth_start=15, extra_view=True).to(device)
     cond = dict(
         context=model.get_learned_conditioning([source_prompt]).repeat(5, 1, 1),
         camera=camera, num_frames=5, ip=ip, ip_img=ref_z,
