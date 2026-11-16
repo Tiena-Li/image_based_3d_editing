@@ -68,14 +68,19 @@ Rerunning overwrites same-named outputs.
 
 ## 5. Reproduce the figure-head experiments
 
-Run from the repository root. Render both models in step 1 and use only the first target render as the reference.
+Run from the repository root. These examples require the existing local
+`data/edithero/figure_head_replace/` pair; step 0 does not currently download this case.
+Render both models first; the target reference is `1_render_views/target/rgb_000.png`.
 
 ### Editing options
 
 - `--dataset` and `--case` select the rendered inputs. `--source-views DIR` and `--new-image FILE` can be used for custom inputs.
 - `--solver`: `ddim-solver` (default), `miedit-solver` (SA-Solver), or `ddpm-solver` (reserved; not implemented).
+- This entry point uses ImageDream only, not native MIEdit/SD3.5.
 - SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. The figure-head masks are prepared automatically; for other cases, pass an aligned mask directory.
-- `--inversion-steps`, `--seed`, and `--out` set the step count, random seed, and output directory. Run `python tools/5_edit.py --help` for advanced options, including native single-image MIEdit (`--method miedit`).
+- `--mask-first-step-only` blends once; `--mask-start-step N` delays blending (default: every step from step 1).
+- Defaults: DDIM **100 steps**, SA **27 steps**, seed **42**. The examples below use **27 steps for both solvers**. SA source-only reconstruction uses CFG **1.6**; target editing uses CFG **1**.
+- `--source-prompt` sets the shared source/target text (default: empty). `--inversion-steps`, `--seed`, and `--out` override steps, seed, and output. `--imagedream-root` and `--imagedream-checkpoint` override model paths. See `python tools/5_edit.py --help` for all options.
 
 ### Example runs
 
@@ -83,6 +88,8 @@ Run from the repository root. Render both models in step 1 and use only the firs
 dataset=edithero
 case_name=figure_head_replace
 case_dir="results/$dataset/$case_name"
+python tools/1_render_views.py --dataset "$dataset" --case "$case_name" --state source
+python tools/1_render_views.py --dataset "$dataset" --case "$case_name" --state target
 edit() { PYTHONPATH=. python tools/5_edit.py --dataset "$dataset" --case "$case_name" --seed 42 --inversion-steps 27 "$@"; }
 
 # 01: SA source round trip (no target)

@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from edit_2d.ddim_inversion import IMAGEDREAM_MODEL, resolve_imagedream_checkpoint, resolve_imagedream_root
+from edit_2d.imagedream_views import IMAGEDREAM_MODEL, resolve_imagedream_checkpoint, resolve_imagedream_root
 from MIEdit.scheduling_MIEdit_SD3_5 import SASolverScheduler
 
 

@@ -4,32 +4,39 @@ One object, four target views. Uses its own matched time grid and a clean
 endpoint alpha=1. Do not pass its output to stock DDIMSampler.sample with
 a different grid. Inversion is approximate, not an exact numerical inverse.
 """
-import os
 from pathlib import Path
 
 import torch
 from tqdm.auto import tqdm
 
 
-IMAGEDREAM_MODEL = "sd-v2.1-base-4view-ipmv"
+from edit_2d.imagedream_views import IMAGEDREAM_MODEL, resolve_imagedream_checkpoint, resolve_imagedream_root
 
 
-def resolve_imagedream_root(root=None):
-    root = Path(root or os.environ.get("IMAGEDREAM_ROOT") or (
-        Path(__file__).resolve().parents[1] / "ImageDream/extern/ImageDream"
-    )).expanduser().resolve()
-    if not (root / "imagedream/camera_utils.py").is_file():
-        raise ValueError(f"ImageDream code not found under {root}; set --imagedream-root or IMAGEDREAM_ROOT")
-    return root
+@torch.inference_mode()
+def edit_rendered_views(views, args):
+    from diffusers import DDIMInverseScheduler, DDIMScheduler
 
+    if args.new_image is None:
+        raise ValueError("Rendered-view DDIM requires a target reference")
+    steps = 100 if args.inversion_steps is None else args.inversion_steps
+    options = dict(trained_betas=views.betas, num_train_timesteps=views.model.num_timesteps,
+                   clip_sample=False, prediction_type="epsilon")
 
-def resolve_imagedream_checkpoint(root, checkpoint=None):
-    path = Path(checkpoint or os.environ.get("IMAGEDREAM_CHECKPOINT") or (
-        root / "release_models/ImageDream" / f"{IMAGEDREAM_MODEL}.pt"
-    )).expanduser().resolve()
-    if not path.is_file():
-        raise ValueError(f"ImageDream checkpoint not found: {path}; set --imagedream-checkpoint or IMAGEDREAM_CHECKPOINT")
-    return path
+    def sample(scheduler_type, value, condition):
+        scheduler = scheduler_type(**options)
+        scheduler.set_timesteps(steps)
+        for step in scheduler.timesteps:
+            prediction = views.predict(value, step, condition)
+            value = scheduler.step(prediction, int(step), value).prev_sample
+        if not torch.isfinite(value).all():
+            raise RuntimeError("Non-finite DDIM output")
+        return value
+
+    noise = sample(DDIMInverseScheduler, views.latent, views.source_cond)
+    reconstructed = sample(DDIMScheduler, noise, views.source_cond)
+    edited = sample(DDIMScheduler, noise, views.target_cond)
+    return views.save(reconstructed, edited, "inverted_latents.pt", noise.cpu())
 
 
 class ImageDreamDDIMInversion:
