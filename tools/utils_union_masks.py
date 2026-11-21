@@ -1,10 +1,17 @@
-"""Prepare the figure-head union masks at the step-1 render poses."""
+"""Render source/target part unions at the step-1 camera poses."""
 import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops, ImageFilter
+
+MASK_NODES = {
+    "figure_head_replace": "slot_head_hair",
+    "plane_nose_replace": "slot_nose",
+    "robot_cap_replace": "slot_head",
+    "lantern_red_cap_replace": "slot_top_cap",
+}
 
 
 def prepare_union_masks(dataset, case, source_views):
@@ -14,8 +21,8 @@ def prepare_union_masks(dataset, case, source_views):
     if all((output / name).is_file() for name in names):
         return output
 
-    if (dataset, case) != ("edithero", "figure_head_replace"):
-        raise ValueError("Automatic union masks are defined for edithero/figure_head_replace; pass an aligned mask directory for other cases")
+    if dataset != "edithero" or case not in MASK_NODES:
+        raise ValueError("No automatic part mapping for this case; pass an aligned mask directory")
     legacy = case_dir / "gt_masks"
     if all((legacy / name).is_file() for name in names):
         output.mkdir(exist_ok=True)
@@ -28,7 +35,9 @@ def prepare_union_masks(dataset, case, source_views):
         raise ValueError("Blender is required to generate union masks")
     renderer = Path(__file__).with_name("utils_render_glb_blender.py").resolve()
     data_dir = renderer.parent.parent / "data"
-    meshes = [data_dir / dataset / case / f"turn{turn}.glb" for turn in ("02", "03")]
+    meshes = sorted((data_dir / dataset / case).glob("turn[0-9][0-9].glb"))
+    if len(meshes) != 2:
+        raise ValueError("Expected a source/target GLB pair; run step 0 first")
     hdri = data_dir / "edithero_lighting/studio.exr"
     framing = source_views / "framing.json"
     cameras = [source_views / f"cam_{index:03d}.txt" for index in range(4)]
@@ -46,7 +55,7 @@ def prepare_union_masks(dataset, case, source_views):
             try:
                 subprocess.run([
                     blender, "-b", "-t", "8", "--python-exit-code", "1", "--python", str(renderer), "--",
-                    str(mesh), str(hdri), str(framing.resolve()), "--mask-node", "slot_head_hair",
+                    str(mesh), str(hdri), str(framing.resolve()), "--mask-node", MASK_NODES[case],
                     *(str(folder / camera.name) for camera in cameras),
                 ], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             except subprocess.CalledProcessError as error:

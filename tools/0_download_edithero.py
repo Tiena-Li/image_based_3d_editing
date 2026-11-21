@@ -20,6 +20,12 @@ CASES = {
     "mushroom_removal": ("R/f76addb8_s1", 3),
     "snowman_hat_removal": ("R/n20260912a_0833f81d_s10001", 3),
     "tower_roof_removal": ("R/50c96950_s0", 2),
+    "lantern_cap_replace": ("P/14ac6148_s1", 6),
+    "teacup_replace": ("P/n20260912b_d86a4c5b_s20006", 1),
+    "toy_car_wheels_replace": ("P/c59905de_s0", 1),
+    "plane_nose_replace": ("P/8e07cd51_s0", 1),
+    "robot_cap_replace": ("P/ec939f74_s0", 3),
+    "lantern_red_cap_replace": ("P/14ac6148_s1", 4),
 }
 VIEWS = ("view0_cond", *(f"view{index}_heldout" for index in range(1, 4)))
 

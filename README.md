@@ -8,7 +8,9 @@ python tools/0_download_edithero.py --case canopy_removal
 
 Available cases: `canopy_removal`, `chair_armrests_add`,
 `microphone_grille_retexture`, `mushroom_removal`, `robot_arm_replace`,
-`snowman_hat_removal`, `tower_roof_removal`. Multiple names can follow `--case`.
+`snowman_hat_removal`, `tower_roof_removal`, `lantern_cap_replace`,
+`teacup_replace`, `toy_car_wheels_replace`, `plane_nose_replace`,
+`robot_cap_replace`, `lantern_red_cap_replace`. Multiple names can follow `--case`.
 
 Official GLBs, views, masks, and metadata are saved to `data/edithero/<case>/`.
 The earlier GLB is source; the later GLB is target GT.
@@ -77,7 +79,7 @@ Render both models first; the target reference is `1_render_views/target/rgb_000
 - `--dataset` and `--case` select the rendered inputs. `--source-views DIR` and `--new-image FILE` can be used for custom inputs.
 - `--solver`: `ddim-solver` (default), `miedit-solver` (SA-Solver), or `ddpm-solver` (reserved; not implemented).
 - This entry point uses ImageDream only, not native MIEdit/SD3.5.
-- SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. The figure-head masks are prepared automatically; for other cases, pass an aligned mask directory.
+- SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. Automatic masks support `figure_head_replace`, `plane_nose_replace`, `robot_cap_replace`, and `lantern_red_cap_replace`; other cases require an aligned mask directory. Masks union the source/target part renders at our cameras, with the existing 9-pixel max filter; official-view masks are not reused.
 - `--mask-first-step-only` blends once; `--mask-start-step N` delays blending (default: every step from step 1).
 - Defaults: DDIM **100 steps**, SA **27 steps**, seed **42**. The examples below use **27 steps for both solvers**. SA source-only reconstruction uses CFG **1.6**; target editing uses CFG **1**.
 - `--source-prompt` sets the shared source/target text (default: empty). `--inversion-steps`, `--seed`, and `--out` override steps, seed, and output. `--imagedream-root` and `--imagedream-checkpoint` override model paths. See `python tools/5_edit.py --help` for all options.
@@ -111,3 +113,13 @@ PYTHONPATH=. python tools/generate_target_only_sa.py --dataset "$dataset" --case
 ```
 
 - Masked outputs: `edited_masked_*.png`. Per-step previews (04): `clean_steps/{pure,masked}/`.
+
+Run rendering, 01–04 and target-only SA for the three new cases (download them first):
+
+```bash
+bash tools/5_batch_edit.sh
+# Or select cases:
+bash tools/5_batch_edit.sh plane_nose_replace robot_cap_replace
+```
+
+Each case saves `experiments_comparison.png`; run logs stay beside each experiment or in `logs/`. Rerunning overwrites the selected cases' outputs.
