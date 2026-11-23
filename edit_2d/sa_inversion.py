@@ -43,12 +43,13 @@ def edit_rendered_views(views, args):
         views.betas, steps, 42 if args.seed is None else args.seed, mask=mask,
         mask_first_step_only=args.mask_first_step_only, mask_start_step=args.mask_start_step,
         on_clean_prediction=views.save_clean_prediction if args.save_clean_steps else None,
+        on_phase=views.set_attention_phase,
     )
     return views.save(reconstruction, edit, "sde_inversion.pt", inversion, masked_edit=masked_edit)
 
 
 def invert_and_edit(latent, predict, source_cond, target_cond, betas, steps, seed, mask=None,
-                    mask_first_step_only=False, on_clean_prediction=None, mask_start_step=1):
+                    mask_first_step_only=False, on_clean_prediction=None, mask_start_step=1, on_phase=None):
     from MIEdit.scheduling_MIEdit_SD3_5 import SASolverScheduler
 
     # Initialize SA-Solver
@@ -68,6 +69,8 @@ def invert_and_edit(latent, predict, source_cond, target_cond, betas, steps, see
     trajectory = torch.cat((latent[None], alpha.sqrt() * latent + (1 - alpha).sqrt() * noise))
 
     # 
+    if on_phase is not None:
+        on_phase("inversion")
     predictions = [scheduler.convert_model_output( # convert noise prediction to clean latent x0^ prediction
         predict(sample, step, source_cond),  # given noisy latent and source condition, predict noise each step
         sample=sample,                       # each sample in trajectory
@@ -110,8 +113,14 @@ def invert_and_edit(latent, predict, source_cond, target_cond, betas, steps, see
             raise RuntimeError("Non-finite MIEdit SA-Solver replay")
         return value
 
+    if on_phase is not None:
+        on_phase("reconstruction")
     reconstruction = replay(source_cond, record=mask is not None)
+    if on_phase is not None:
+        on_phase("edit")
     edit = replay(target_cond, target=True) if target_cond is not None else None
+    if on_phase is not None:
+        on_phase("masked_edit")
     masked_edit = replay(target_cond, preserve=True, target=True) if mask is not None else None
     if masked_edit is not None and not mask_first_step_only:
         assert torch.equal(masked_edit.masked_select(~mask), reconstruction.masked_select(~mask))

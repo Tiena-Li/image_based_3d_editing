@@ -33,8 +33,11 @@ def edit_rendered_views(views, args):
             raise RuntimeError("Non-finite DDIM output")
         return value
 
+    views.set_attention_phase("inversion")
     noise = sample(DDIMInverseScheduler, views.latent, views.source_cond)
+    views.set_attention_phase("reconstruction")
     reconstructed = sample(DDIMScheduler, noise, views.source_cond)
+    views.set_attention_phase("edit")
     edited = sample(DDIMScheduler, noise, views.target_cond)
     return views.save(reconstructed, edited, "inverted_latents.pt", noise.cpu())
 

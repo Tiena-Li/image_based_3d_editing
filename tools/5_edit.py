@@ -66,6 +66,7 @@ def main():
     parser.add_argument("--mask-first-step-only", action="store_true")
     parser.add_argument("--mask-start-step", type=int, default=1)
     parser.add_argument("--save-clean-steps", action="store_true", help="Save predicted clean views at each SA step")
+    parser.add_argument("--attention-config", type=Path, help="Record attention using a JSON configuration")
     parser.add_argument("--inversion-steps", type=int, help="Default: 100 for DDIM, 27 for SA")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=Path, default=Path("output/edited"))
