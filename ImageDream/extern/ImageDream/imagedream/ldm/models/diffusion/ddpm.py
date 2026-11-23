@@ -9,7 +9,7 @@ from tqdm import tqdm
 from imagedream.ldm.modules.diffusionmodules.util import extract_into_tensor, noise_like
 
 
-class DDPMSampler:
+class DDPMSampler(object):
     """Ancestral DDPM on the full training grid or on S selected noise levels.
 
     The public sampling arguments follow ImageDream. The DDIM eta argument
@@ -193,6 +193,16 @@ class DDPMSampler:
         return img, intermediates
 
     @torch.no_grad()
+    def ddpm_posterior(self, alpha_t, alpha_s, x_t, pred_x0):
+        # alpha_t and alpha_s are cumulative alphas. Their ratio is the retention
+        # over this particular interval, including when it spans many training steps.
+        retention = alpha_t / alpha_s
+        beta = 1 - retention
+        mean = (alpha_s.sqrt() * beta * pred_x0 + retention.sqrt() * (1 - alpha_s) * x_t) / (1 - alpha_t)
+        variance = beta * (1 - alpha_s) / (1 - alpha_t)
+        return mean, variance
+
+    @torch.no_grad()
     def p_sample_ddpm(
         self, x, c, t, index, repeat_noise=False, use_original_steps=False,
         quantize_denoised=False, temperature=1.0, noise_dropout=0.0,
@@ -259,12 +269,7 @@ class DDPMSampler:
         if index == 0:
             return pred_x0, pred_x0
 
-        # alpha_t and alpha_s are cumulative alphas. Their ratio is the retention
-        # over this particular interval, including when it spans many training steps.
-        retention = alpha_t / alpha_s
-        beta = 1 - retention
-        mean = (alpha_s.sqrt() * beta * pred_x0 + retention.sqrt() * (1 - alpha_s) * x) / (1 - alpha_t)
-        variance = beta * (1 - alpha_s) / (1 - alpha_t)
+        mean , variance = self.ddpm_posterior(alpha_t, alpha_s, x, pred_x0)
         noise = noise_like(x.shape, x.device, repeat_noise)
         if noise_dropout > 0:
             noise = F.dropout(noise, p=noise_dropout)
