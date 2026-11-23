@@ -26,6 +26,10 @@ CASES = {
     "plane_nose_replace": ("P/8e07cd51_s0", 1),
     "robot_cap_replace": ("P/ec939f74_s0", 3),
     "lantern_red_cap_replace": ("P/14ac6148_s1", 4),
+    "archer_shield_replace": ("P/10081d39_s0", 1),
+    "lantern_shade_replace": ("P/14ac6148_s0", 3),
+    "car_leaf_replace": ("P/c59905de_s1", 6),
+    "robot_ring_replace": ("P/2052bc05_s1", 1),
 }
 VIEWS = ("view0_cond", *(f"view{index}_heldout" for index in range(1, 4)))
 

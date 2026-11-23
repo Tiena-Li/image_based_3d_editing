@@ -11,6 +11,10 @@ MASK_NODES = {
     "plane_nose_replace": "slot_nose",
     "robot_cap_replace": "slot_head",
     "lantern_red_cap_replace": "slot_top_cap",
+    "archer_shield_replace": "slot_shield",
+    "lantern_shade_replace": "slot_globe",
+    "car_leaf_replace": "slot_leaves",
+    "robot_ring_replace": "slot_cyan_ring",
 }
 
 

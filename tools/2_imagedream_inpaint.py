@@ -48,7 +48,7 @@ def load_edit_mask(path):
 
 
 @click.command()
-@click.option("--dataset", type=click.Choice(["edithero", "realworld"]), required=True)
+@click.option("--dataset", type=click.Choice(["edithero", "realworld", "imagedream"]), required=True)
 @click.option("--case", "case_name", required=True)
 @click.option("--ref_source", type=click.Choice(["own_render", "default_dataset"]), default="own_render", show_default=True)
 @click.option("--text", type=str, required=True)
@@ -67,8 +67,8 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
     case_dir = Path("results") / dataset / case_name
     ref = (case_dir / "1_render_views/target/rgb_000.png" if ref_source == "own_render"
            else Path("data") / dataset / case_name / "target_views/view0_cond.png")
-    if dataset == "realworld":
-        ref = Path("data/realworld") / f"{case_name}.png"
+    if dataset in ("realworld", "imagedream"):
+        ref = Path("data") / dataset / f"{case_name}.png"
     if not ref.is_file():
         raise click.ClickException(f"Reference image not found: {ref}")
     out_dir = case_dir / "2_imagedream" / name
