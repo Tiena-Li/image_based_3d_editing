@@ -13,31 +13,89 @@ from threading import get_ident
 
 from imagedream.camera_utils import get_camera
 from imagedream.ldm.models.diffusion.ddim import DDIMSampler
+from numbers import Integral
+from os import PathLike
+
+import torch
+from PIL import Image, ImageOps
+from imagedream.ldm.models.diffusion.ddpm_inversion import (
+    ImageDreamDDPMInversion,
+)
 
 
-def prepare_reference(path, canvas_size=None, size=256):
-    """Pad to ``canvas_size`` source pixels, then resize to ``size`` pixels.
+def rgb_image(value, *, size=None, canvas_size=None):
+    """Convert a path, PIL image, or tensor to PIL RGB.
 
-    The source is centered horizontally and aligned to the bottom. If
-    ``canvas_size`` is None, use its longest side. The final image is RGB.
+    A CHW tensor returns one image. A BCHW tensor returns a list of images.
+    Tensors must have three RGB channels. uint8 values are used directly.
+    Single float images must be in [0, 1]. Float batches are clipped for display.
+
+    Apply EXIF orientation and composite transparency onto white.
+    Preserve the original dimensions when both size arguments are omitted.
+
+    canvas_size sets the side of a white square in source pixels. The image
+    is centered horizontally and aligned to the bottom. If only size is given,
+    the longer image dimension determines the canvas size. The square is then
+    resized to (size, size) with Lanczos resampling.
     """
-    with Image.open(path) as image:
-        rgba = ImageOps.exif_transpose(image).convert("RGBA")
-    side = max(rgba.size) if canvas_size is None else canvas_size
-    if side < max(rgba.size):
-        raise ValueError(
-            f"canvas_size={side} меньше размера изображения {path} ({rgba.size}); "
-            f"задайте не меньше {max(rgba.size)}."
-        )
-    canvas = Image.new("RGBA", (side, side), "white")
-    canvas.alpha_composite(rgba, dest=((side - rgba.width) // 2, side - rgba.height))
-    return canvas.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+    for name, length in (("size", size), ("canvas_size", canvas_size)):
+        if length is not None and (
+            isinstance(length, bool) or not isinstance(length, Integral) or length < 1
+        ):
+            raise ValueError(f"{name} must be a positive integer.")
 
+    is_batch = torch.is_tensor(value) and value.ndim == 4
 
-def to_images(images):
-    """Convert a [B, C, H, W] tensor in [0, 1] to PIL images; retain H and W."""
-    pixels = images.detach().clamp(0, 1).mul(255).round().byte()
-    return [Image.fromarray(array) for array in pixels.permute(0, 2, 3, 1).cpu().numpy()]
+    if torch.is_tensor(value):
+        pixels = value.detach() if is_batch else value.detach().unsqueeze(0)
+        if pixels.ndim != 4 or pixels.shape[1] != 3:
+            raise ValueError("Expected a tensor of shape [3, H, W] or [B, 3, H, W].")
+
+        if pixels.dtype != torch.uint8:
+            if not pixels.is_floating_point():
+                raise TypeError("Expected uint8 or floating-point RGB values.")
+            if not is_batch and not ((pixels >= 0) & (pixels <= 1)).all():
+                raise ValueError("Single floating-point RGB images must be in [0, 1].")
+            pixels = pixels.clamp(0, 1).mul(255).round().byte()
+
+        arrays = pixels.permute(0, 2, 3, 1).cpu().numpy()
+        frames = [Image.fromarray(array) for array in arrays]
+
+    elif isinstance(value, (str, PathLike)):
+        with Image.open(value) as image:
+            frames = [ImageOps.exif_transpose(image).convert("RGBA")]
+
+    elif isinstance(value, Image.Image):
+        frames = [ImageOps.exif_transpose(value).convert("RGBA")]
+
+    else:
+        raise TypeError("Expected a path, a PIL image or an RGB tensor.")
+
+    result = []
+    for frame in frames:
+        width, height = frame.size
+
+        if size is not None or canvas_size is not None:
+            side = max(frame.size) if canvas_size is None else canvas_size
+            if side < max(frame.size):
+                raise ValueError(
+                    f"canvas_size={side} is too small for an image of size {frame.size}."
+                )
+            width = height = side
+
+        if frame.mode == "RGBA" or (width, height) != frame.size:
+            canvas = Image.new("RGB", (width, height), "white")
+            position = ((width - frame.width) // 2, height - frame.height)
+            alpha = frame.getchannel("A") if frame.mode == "RGBA" else None
+            canvas.paste(frame, position, alpha)
+            frame = canvas
+
+        if size is not None and frame.size != (size, size):
+            frame = frame.resize((size, size), Image.Resampling.LANCZOS)
+
+        result.append(frame)
+
+    return result if is_batch else result[0]
 
 
 def make_grid(rows, column_labels):
@@ -187,7 +245,7 @@ def generate_views(
         restore()
 
     z0 = latents[:num_views].clone()
-    views = to_images((model.decode_first_stage(z0) + 1) / 2)
+    views = rgb_image((model.decode_first_stage(z0) + 1) / 2)
     return z0, cond, uncond, views
 
 
@@ -293,3 +351,39 @@ def capture_attention(model, num_views=4):
         return run
 
     return decorate
+
+def get_model_device_dtype(model):
+    """Return the device and dtype of the model's first parameter."""
+    parameter = next(model.parameters())
+    return parameter.device, parameter.dtype
+
+@torch.no_grad()
+def invert_and_restore_views(
+    model, inverter, images, *, inversion_cond, inversion_uncond,
+    restore_cond=None, restore_uncond=None, inversion_guidance=1.0,
+    restore_guidance=None, seed=42,
+):
+    if restore_cond is None:
+        restore_cond = inversion_cond
+    if restore_uncond is None:
+            restore_uncond = inversion_uncond
+
+    device, dtype = get_model_device_dtype(model)
+    model.eval()
+    pixels = images.to(device=device, dtype=dtype) / 255.0
+
+    z0 = model.encode_first_stage(pixels * 2 - 1).mode() * model.scale_factor
+    if not isinstance(inverter, ImageDreamDDPMInversion):
+        zT, _ = inverter.invert(z0, inversion_cond, inversion_uncond, guidance=inversion_guidance)
+        replay_options = {}
+    else:
+        generator = torch.Generator(device=device).manual_seed(seed)
+        zT, _, noises = inverter.invert(
+            z0, inversion_cond, inversion_uncond, guidance=inversion_guidance, generator=generator,
+        )
+        replay_options = {"noises": noises}
+    
+    restored_z = inverter.reconstruct(
+        zT, restore_cond, restore_uncond, guidance=restore_guidance, **replay_options,
+    )
+    return ((model.decode_first_stage(restored_z).clamp(-1, 1) + 1) / 2).cpu(), restored_z
