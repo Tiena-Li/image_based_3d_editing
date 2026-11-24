@@ -24,3 +24,4 @@ snap_gtr/pytorch3d-main/
 snap_gtr/pytorch3d.zip
 
 .vscode/
+*.npz

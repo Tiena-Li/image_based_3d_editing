@@ -113,6 +113,7 @@ def generate_views(
     guidance,
     seed,
     elevation,
+    azimuth_start=0,
     num_views=4,
     ip_weight=None,
     text_weight=1.0,
@@ -132,7 +133,7 @@ def generate_views(
         raise ValueError("text_weight должен быть конечным неотрицательным числом.")
 
     device = next(model.parameters()).device
-    camera = get_camera(num_views, elevation=elevation, extra_view=True).to(device)
+    camera = get_camera(num_views, elevation=elevation, azimuth_start=azimuth_start, extra_view=True).to(device)
     num_frames = camera.shape[0]  # 4 ракурса + 1 слот референса
 
     pixels = torch.from_numpy(np.array(reference, dtype=np.float32) / 127.5 - 1)
