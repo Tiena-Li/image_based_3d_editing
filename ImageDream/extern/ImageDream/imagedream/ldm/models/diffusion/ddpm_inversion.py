@@ -12,15 +12,41 @@ import torch
 from tqdm.auto import tqdm
 
 from imagedream.ldm.models.diffusion.ddim_inversion import (
-    ImageDreamDDIMInversion,
-    _prepare_mask,
+    _prepare_mask, ImageDreamDDIMInversion
 )
-from imagedream.ldm.models.diffusion.ddpm_sampler import (
-    DDPMSampler,
-    ddpm_posterior,
-    validate_noise_sequence,
+from imagedream.ldm.models.diffusion.ddpm import (
+    DDPMSampler
 )
 
+def validate_noise_sequence(values, steps, shape, name="noises"):
+    if values is None:
+        return None
+
+    if not isinstance(values, (torch.Tensor, list, tuple)):
+        raise ValueError(f"{name}: expected a tensor, list or tuple")
+
+    if torch.is_tensor(values) and values.ndim == 0:
+        raise ValueError(f"{name}: expected a sequence of {steps} tensors")
+
+    if len(values) != steps:
+        raise ValueError(f"{name}: expected {steps} elements, got {len(values)}")
+
+    result = []
+    for i, value in enumerate(values):
+        value = torch.as_tensor(value)
+
+        if tuple(value.shape) != tuple(shape):
+            raise ValueError(
+                f"{name}[{i}]: expected shape {tuple(shape)}, "
+                f"got {tuple(value.shape)}"
+            )
+
+        if value.is_complex() or not torch.isfinite(value).all():
+            raise ValueError(f"{name}[{i}]: expected finite real values")
+
+        result.append(value)
+
+    return tuple(result)
 
 def _latent(value, name):
     if not torch.is_tensor(value) or value.ndim != 4 or value.shape[:2] != (4, 4):
@@ -69,7 +95,7 @@ class ImageDreamDDPMInversion(ImageDreamDDIMInversion):
         pred_z0 = (z - (1 - a).sqrt() * eps) / a.sqrt()
         if index == 0:
             return pred_z0, z.new_zeros(())
-        return ddpm_posterior(a, previous[index], z, pred_z0)
+        return self.sampler.ddpm_posterior(a, previous[index], z, pred_z0)
 
     @torch.no_grad()
     def invert(self, z0, cond, uncond=None, guidance=1.0, *, noises=None, generator=None):
