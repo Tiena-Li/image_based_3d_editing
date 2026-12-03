@@ -242,3 +242,47 @@ python tools/analysis/utils_summarize_p2p_batch.py
 ```
 
 Batch report: `results/edithero/p2p_batch_report.html`.
+
+## Mask-free reference-query differences
+
+```bash
+python tools/attention/run_reference_query.py --case plane_nose_replace --verify
+python tools/attention/run_reference_query.py --case car_leaf_replace --verify
+# Regenerate images without loading the model:
+python tools/attention/run_reference_query.py --case plane_nose_replace --plot-only
+```
+
+View `results/edithero/<case>/reference_query/overview.png` and the per-step,
+per-layer `queries/*_overlay.png` or `*_heatmap.png`. No HTML is generated.
+Defaults: 27 SA steps, seed 42, sampling observations at steps 5/14/23 and
+32/16/8 spatial grids. No point selection, segmentation masks, target alpha,
+or ground-truth part labels participate in analysis.
+
+At matching sampling steps and layers, save source-reference Q and target-reference
+Q (fifth spatial frame), and source reconstruction K (first four spatial frames).
+Both reference Q banks query the **same source K**. Compute per-head
+Jensen-Shannon divergence of the two attention distributions at each reference
+position, divided by log(2), then average heads. This yields a nonnegative
+reference change map in [0,1]. It assumes pixel-aligned source and target reference
+views; spatial misalignment and sampling-branch drift can also cause differences.
+The 16 resampled IP-conditioning tokens are not used.
+
+For each head, the mean of source/target attention distributes reference query
+changes to source keys. Normalize by incoming attention mass and sum over heads
+and queries to form four source change maps. Source/target reference positions
+are compared directly, not aligned by a learned correspondence. These are
+candidate change signals, not guaranteed semantic edit regions.
+
+`overview.png` shows inputs, continuous differences averaged equally across the
+selected steps/layers, and automatic Otsu candidate masks. Thresholding uses
+full-image aggregate maps with no GT/foreground filtering. The display uses a
+shared case-level 99th-percentile range; raw [0,1] JSD values are in NPZ.
+Otsu uses this clipped range, so candidates depend on that scaling; these masks
+are exploratory outputs, not validated segmentations or generation controls.
+Individual white-on-black candidate PNGs are saved in `queries/`.
+
+Raw Q/K remain in `features/*.npz`; differences and aggregate maps are in
+`queries/*.npz`. `--plot-only` replaces only derived images/data. `--record-steps`,
+`--layers`, `--steps`, `--seed` and `--out` configure new runs. `--verify` runs
+plain SA with the same loaded model first and checks exact inversion and pixel
+equality; duplicate baseline outputs are removed after successful validation.
