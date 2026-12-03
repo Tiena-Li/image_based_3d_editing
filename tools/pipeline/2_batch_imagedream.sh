@@ -9,7 +9,7 @@ while IFS='|' read -r case_name text; do
     if [[ "$mode" == wo_text ]]; then
       prompt=""
     fi
-    python tools/2_imagedream_inpaint.py \
+    python tools/pipeline/2_imagedream_inpaint.py \
       --dataset edithero --case "$case_name" \
       --ref_source own_render --camera_elev 40 \
       --text "$prompt" \

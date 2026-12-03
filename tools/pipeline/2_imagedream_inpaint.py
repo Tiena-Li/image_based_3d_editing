@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms as T
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 IMAGEDREAM_ROOT = ROOT / "ImageDream" / "extern" / "ImageDream"
 sys.path.insert(0, str(IMAGEDREAM_ROOT))
 

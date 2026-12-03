@@ -55,7 +55,7 @@ class ImageDreamViews:
         self.target_cond = self.condition(self.target, self.encode([self.target])) if self.target is not None else None
         self.attention = None
         if getattr(args, "attention_config", None) is not None:
-            from tools.utils_attention import AttentionRecorder
+            from tools.attention.utils_attention import AttentionRecorder
 
             self.attention = AttentionRecorder(args.attention_config, self.model, paths, args.new_image,
                                                args.out / "attention", dataset=args.dataset, case=args.case)

@@ -195,13 +195,13 @@ class MemoryEfficientCrossAttention(nn.Module):
         )
 
         recorder = getattr(self, "_attention_recorder", None)
-        if recorder is not None:
-            recorder(self, q, k, "main")
 
         # actually compute the attention, what we cannot get enough of
         out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
             q, k, v, attn_bias=None, op=self.attention_op
         )
+        if recorder is not None:
+            recorder(self, q, k, "main", v=v, av=out)
         
         if has_ip:
             k_ip, v_ip = map( # [5, 16, 320] -> [25, 16, 64]
@@ -212,12 +212,12 @@ class MemoryEfficientCrossAttention(nn.Module):
                 .contiguous(),
                 (k_ip, v_ip),
             )
-            if recorder is not None:
-                recorder(self, q, k_ip, "image")
             # actually compute the attention, what we cannot get enough of
             out_ip = xformers.ops.memory_efficient_attention( # [25, 1024, 64]
                 q, k_ip, v_ip, attn_bias=None, op=self.attention_op
             )
+            if recorder is not None:
+                recorder(self, q, k_ip, "image", v=v_ip, av=out_ip)
             out = out + self.ip_weight * out_ip
             
 

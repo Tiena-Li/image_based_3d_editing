@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ROWS = [
     ("Source", "Original model", "1_render_views/source/rgb"),
     ("Target GT", "Edited model", "1_render_views/target/rgb"),

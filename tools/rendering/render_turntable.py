@@ -11,7 +11,7 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "snap_gtr/scripts"))
 sys.path.insert(0, str(ROOT / "ImageDream/extern/ImageDream"))
 
@@ -65,7 +65,7 @@ def render_case(case_dir, blender, frame_count):
             result = subprocess.run([
                 blender, "--background", "--factory-startup", "--threads", "8",
                 "--python-exit-code", "1", "--python",
-                str(ROOT / "tools/utils_render_glb_blender.py"), "--", str(mesh),
+                str(ROOT / "tools/rendering/utils_render_glb_blender.py"), "--", str(mesh),
                 str(ROOT / "data/edithero_lighting/studio.exr"), str(framing), *cameras,
             ], stdout=log, stderr=subprocess.STDOUT)
         if result.returncode:
