@@ -1,5 +1,7 @@
 # Image-Based 3D Editing
 
+Local RTX 5090 setup and activation: [environment guide](docs/environment-5090.md).
+
 ## 0. Download a case
 
 ```bash
@@ -207,3 +209,36 @@ python tools/analysis/utils_plot_pixel_errors.py
 python tools/analysis/utils_compare_mask_blending.py
 python tools/analysis/utils_plot_drift_steps.py
 ```
+
+## P2P attention replacement trial
+
+```bash
+# Pure SA / self only / image cross only / both (one model load)
+CUDA_VISIBLE_DEVICES=1 python tools/attention/run_p2p.py --case plane_nose_replace
+
+# Visualize saved results
+python tools/analysis/utils_compare_p2p.py --case plane_nose_replace
+```
+
+Outputs: `results/edithero/plane_nose_replace/p2p_ablation/{differences_vs_target.png,report.html,metrics.json}`.
+Experiment subdirectories: `baseline/`, `self/`, `cross/`, `both/`.
+Use `--modes baseline self cross both` to select runs; `--cross-fraction` sets the image cross-attention replacement fraction.
+Defaults: 27 steps, seed 42; self <=16x16 for the first 40% of steps,
+image cross at all layers for the first 80%; text unchanged, no mask blending.
+
+
+```bash
+# Repeat the P2P trial on robot-cap replacement
+CUDA_VISIBLE_DEVICES=1 python tools/attention/run_p2p.py --case robot_cap_replace
+python tools/rendering/render_part_masks.py --case robot_cap_replace
+python tools/analysis/utils_compare_p2p.py --case robot_cap_replace
+```
+
+
+```bash
+# Run/resume every local EditHero pair (render missing inputs automatically)
+python tools/attention/batch_p2p.py --gpus 1 7
+python tools/analysis/utils_summarize_p2p_batch.py
+```
+
+Batch report: `results/edithero/p2p_batch_report.html`.

@@ -53,6 +53,7 @@ class ImageDreamViews:
                            camera=get_camera(4, elevation=40, azimuth_start=15, extra_view=True).cuda(), num_frames=5)
         self.source_cond = self.condition(self.images[0], self.latent[:1])
         self.target_cond = self.condition(self.target, self.encode([self.target])) if self.target is not None else None
+        self.p2p = None
         self.attention = None
         if getattr(args, "attention_config", None) is not None:
             from tools.attention.utils_attention import AttentionRecorder
@@ -74,14 +75,19 @@ class ImageDreamViews:
         return dict(self.common, ip=self.model.get_learned_image_conditioning(image).repeat(5, 1, 1), ip_img=reference)
 
     def predict(self, value, step, conditioning):
-        if self.attention is not None:
+        if self.attention is not None or self.p2p is not None:
             branch = ("source" if conditioning is self.source_cond else
                       "target" if conditioning is self.target_cond else "unconditional")
-            self.attention.begin_prediction(step, branch)
+            if self.attention is not None:
+                self.attention.begin_prediction(step, branch)
+            if self.p2p is not None:
+                self.p2p.begin_prediction(step, branch)
         batch = torch.cat((value, torch.zeros_like(value[:1])))
         return self.model.apply_model(batch, step.repeat(5).cuda(), conditioning)[:4]
 
     def set_attention_phase(self, phase):
+        if self.p2p is not None:
+            self.p2p.phase = phase
         if self.attention is not None:
             self.attention.phase = phase
 

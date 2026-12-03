@@ -200,6 +200,11 @@ class MemoryEfficientCrossAttention(nn.Module):
         out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
             q, k, v, attn_bias=None, op=self.attention_op
         )
+        control = getattr(self, "_p2p_control", None)
+        if control is not None:
+            replacement = control(self, q, k, v, "main")
+            if replacement is not None:
+                out = replacement
         if recorder is not None:
             recorder(self, q, k, "main", v=v, av=out)
         
@@ -216,6 +221,10 @@ class MemoryEfficientCrossAttention(nn.Module):
             out_ip = xformers.ops.memory_efficient_attention( # [25, 1024, 64]
                 q, k_ip, v_ip, attn_bias=None, op=self.attention_op
             )
+            if control is not None:
+                replacement = control(self, q, k_ip, v_ip, "image")
+                if replacement is not None:
+                    out_ip = replacement
             if recorder is not None:
                 recorder(self, q, k_ip, "image", v=v_ip, av=out_ip)
             out = out + self.ip_weight * out_ip
