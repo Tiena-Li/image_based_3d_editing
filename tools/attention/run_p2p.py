@@ -26,7 +26,7 @@ def main():
     if not 2 <= opts.steps <= 1000 or not all(0 <= x <= 1 for x in [opts.self_fraction, opts.cross_fraction]):
         parser.error('Require 2..1000 steps and fractions in [0, 1]')
     base = Path('results/edithero') / opts.case
-    root = opts.out or base / 'p2p_ablation'
+    root = opts.out or base / '05_03_p2p_ablation'
     args = argparse.Namespace(dataset='edithero', case=opts.case,
         source_views=base / '1_render_views/source', new_image=base / '1_render_views/target/rgb_000.png',
         source_prompt='', inversion_steps=opts.steps, seed=opts.seed, out=root,

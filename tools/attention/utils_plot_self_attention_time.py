@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--root', type=Path, default=Path('results/edithero/plane_nose_replace/attention_all_layers/attention'))
+parser.add_argument('--root', type=Path, default=Path('results/edithero/plane_nose_replace/05_01_attention_all_layers/attention'))
 root = parser.parse_args().root
 layers = json.loads((root/'config.json').read_text())['config']['layers']
 frames = ['View 0', 'View 1', 'View 2', 'View 3', 'Reference']

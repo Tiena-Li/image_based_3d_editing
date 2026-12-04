@@ -176,7 +176,7 @@ PYTHONPATH=. python tools/pipeline/5_edit.py \
   --dataset edithero --case plane_nose_replace \
   --solver miedit-solver --inversion-steps 27 --seed 42 \
   --attention-config tools/attention/attention_image_tokens_config.json \
-  --out results/edithero/plane_nose_replace/attention_all_layers/image_token_spatial
+  --out results/edithero/plane_nose_replace/05_01_attention_all_layers/image_token_spatial
 
 # All-layer V / AV
 PYTHONPATH=. python tools/pipeline/5_edit.py \
@@ -197,7 +197,7 @@ python tools/attention/utils_plot_attention_time.py
 
 # Per-token and all-token spatial maps
 python tools/attention/utils_plot_image_tokens.py \
-  --root results/edithero/plane_nose_replace/attention_all_layers/image_token_spatial/attention
+  --root results/edithero/plane_nose_replace/05_01_attention_all_layers/image_token_spatial/attention
 
 # V / AV
 python tools/attention/utils_plot_attention_values.py
@@ -220,7 +220,7 @@ CUDA_VISIBLE_DEVICES=1 python tools/attention/run_p2p.py --case plane_nose_repla
 python tools/analysis/utils_compare_p2p.py --case plane_nose_replace
 ```
 
-Outputs: `results/edithero/plane_nose_replace/p2p_ablation/{differences_vs_target.png,report.html,metrics.json}`.
+Outputs: `results/edithero/plane_nose_replace/05_03_p2p_ablation/{differences_vs_target.png,report.html,metrics.json}`.
 Experiment subdirectories: `baseline/`, `self/`, `cross/`, `both/`.
 Use `--modes baseline self cross both` to select runs; `--cross-fraction` sets the image cross-attention replacement fraction.
 Defaults: 27 steps, seed 42; self <=16x16 for the first 40% of steps,
@@ -252,7 +252,7 @@ python tools/attention/run_reference_query.py --case car_leaf_replace --verify
 python tools/attention/run_reference_query.py --case plane_nose_replace --plot-only
 ```
 
-View `results/edithero/<case>/reference_query/overview.png` and the per-step,
+View `results/edithero/<case>/05_04_reference_query/overview.png` and the per-step,
 per-layer `queries/*_overlay.png` or `*_heatmap.png`. No HTML is generated.
 Defaults: 27 SA steps, seed 42, sampling observations at steps 5/14/23 and
 32/16/8 spatial grids. No point selection, segmentation masks, target alpha,
@@ -286,3 +286,79 @@ Raw Q/K remain in `features/*.npz`; differences and aggregate maps are in
 `--layers`, `--steps`, `--seed` and `--out` configure new runs. `--verify` runs
 plain SA with the same loaded model first and checks exact inversion and pixel
 equality; duplicate baseline outputs are removed after successful validation.
+
+## Direct image difference propagated to four views
+
+```bash
+python tools/attention/propagate_reference_difference.py --case plane_nose_replace
+python tools/attention/propagate_reference_difference.py --case car_leaf_replace
+```
+
+Requires saved Q/K from `run_reference_query.py`. View
+`results/edithero/<case>/05_05_difference_propagation/overview.png` for continuous
+reference D and four-view M, or `inputs_difference.png` for the aligned input pair
+and direct difference. Per-step/layer PNGs are saved alongside the overview.
+No model inference, geometry, segmentation, point selection, thresholding or
+generation changes are performed in this step.
+
+`D = mean_RGB(abs(source_view0 - target_reference))` uses the white-composited
+256x256 RGB cache inputs. Area resize D to each query grid; compute
+`A = softmax(Q_target_reference @ K_source.T / sqrt(dim))` per head,
+jointly over four source views' keys, then average heads. Propagate using
+`M(j) = sum_i D(i)*A(i,j) / sum_i A(i,j)` to normalize incoming attention mass.
+Per-record M are bilinearly resized to 256x256 and averaged equally across the
+cached steps/layers. Source-reference Q is not used in this variant.
+
+Raw [0,1] values are saved in `D.npy`, per-record NPZ, and `aggregate.npz`
+(keys `D`, `M`). D displays on 0–1; all M plots for one case share a 0–99th
+percentile display range recorded in `config.json`. Display clipping is not
+applied to saved arrays. Standalone `M_source_*.png` use this same colormap/range.
+Diffuse attention can still spread changes to unrelated parts; these continuous
+maps are candidates for later investigation.
+
+## Geometry-only difference projection
+
+```bash
+python tools/rendering/project_reference_difference.py --case plane_nose_replace
+python tools/rendering/project_reference_difference.py --case car_leaf_replace
+```
+
+Images: `results/edithero/<case>/05_06_geometry_difference/overview.png`. Uses aligned
+source view 0 / target RGB differences, the **source** mesh, existing source
+framing and cameras. No attention, semantic masks, thresholding or generation
+changes. Requires Blender (`--blender` overrides its executable).
+
+Ray-cast each view onto the source mesh, project the surface point into the
+reference camera, and sample D only if the reference camera's first ray hit is
+the same surface. This backward warp avoids sparse forward-splat holes. Source
+geometry is treated as opaque triangles. Depth, positions, reference UV and
+visibility are saved in `source_surfaces.npz`; `projection.npz` contains D, four
+transferred M maps, explicit validity, and reference changes outside the source
+silhouette. No target mesh geometry is read for projection.
+
+The overview shows inputs, overlays, raw maps, and visibility coverage. Gray
+means **unknown**, not no change; only source surfaces visible in the reference
+have evidence. New geometry outside the source silhouette and hidden back
+surfaces are not inferred. All D/M panels share one display scale. Pixel-center
+self-projection, identity D round-trip and raycast/render silhouette agreement
+are checked and recorded in `config.json` before images are generated.
+
+## Experiment directory numbering
+
+Within each `results/edithero/<case>/`:
+
+| Directory | Purpose |
+| --- | --- |
+| `00_union_masks` | Prepare union masks |
+| `01_*`–`04_*` | Existing reconstruction/editing experiments |
+| `05_00_attention_part_masks` | Prepare attention analysis masks |
+| `05_01_attention_all_layers` | All-layer attention |
+| `05_02_attention_values` | V / AV analysis |
+| `05_03_p2p_ablation` | P2P intervention ablations |
+| `05_04_reference_query` | Reference Q/K cache and query differences |
+| `05_05_difference_propagation` | Propagate direct image differences |
+| `05_06_geometry_difference` | Geometry-only difference projection |
+
+Numbers group experiments, not execution dependencies: `05_05` reads the cache from `05_04`.
+
+Reference-query observation runs save only `features/`, `queries/`, `manifest.json` and `overview.png`. Inputs are referenced in the manifest; standard runs do not export source, reconstruction, edited images or inversion tensors. Explicit `--verify` / `--baseline` runs retain comparison exports for validation.

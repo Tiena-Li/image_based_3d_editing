@@ -6,13 +6,13 @@ from PIL import Image
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-b=Path('results/edithero/plane_nose_replace');r=b/'attention_all_layers';m=b/'03_1_target_pure_sa_gt_mask';out=r/'mask_comparison';out.mkdir(exist_ok=True)
+b=Path('results/edithero/plane_nose_replace');r=b/'05_01_attention_all_layers';m=b/'03_1_target_pure_sa_gt_mask';out=r/'mask_comparison';out.mkdir(exist_ok=True)
 def read(p):return np.asarray(Image.open(p).convert('RGB'),dtype=np.float32)/255
 fig,axes=plt.subplots(4,6,figsize=(20,13),layout='constrained');stats=[]
 for v in range(4):
  source=read(r/f'reconstruction_{v:03d}.png');plain=read(r/f'edited_{v:03d}.png');masked=read(m/f'edited_masked_{v:03d}.png')
  im=Image.open(b/f'1_render_views/target/rgb_{v:03d}.png').convert('RGBA');bg=Image.new('RGBA',im.size,'white');bg.alpha_composite(im);target=np.array(bg.convert('RGB'),dtype=np.float32)/255
- masks=dict(np.load(b/f'attention_part_masks/soft_query_masks/view{v}_256x256.npz'));edit=masks['common']+masks['source_only']+masks['target_only'];union=np.array(Image.open(b/f'union_masks/mask_{v:03d}.png').convert('L'))/255
+ masks=dict(np.load(b/f'05_00_attention_part_masks/soft_query_masks/view{v}_256x256.npz'));edit=masks['common']+masks['source_only']+masks['target_only'];union=np.array(Image.open(b/f'00_union_masks/mask_{v:03d}.png').convert('L'))/255
  d0=abs(plain-source).mean(-1);d1=abs(masked-source).mean(-1)
  for j,(a,title) in enumerate(zip([target,source,plain,masked,d0,d1],['Target render','Source reconstruction','No blending','Per-step mask blending','No blend: |Edit-Recon|','Mask blend: |Edit-Recon|'])):
   ax=axes[v,j]

@@ -20,7 +20,7 @@ MASK_NODES = {
 
 def prepare_union_masks(dataset, case, source_views):
     case_dir = source_views.parent.parent
-    output = case_dir / "union_masks"
+    output = case_dir / "00_union_masks"
     names = [f"mask_{index:03d}.png" for index in range(4)]
     if all((output / name).is_file() for name in names):
         return output

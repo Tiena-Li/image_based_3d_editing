@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--case', default='plane_nose_replace')
     args = parser.parse_args()
     base = Path('results/edithero') / args.case
-    root = base / 'p2p_ablation'
+    root = base / '05_03_p2p_ablation'
     modes = ['baseline', 'self', 'cross', 'both']
     def image(path):
         with Image.open(path) as im:
@@ -40,7 +40,7 @@ def main():
         assert len(events) == expected, (mode,len(events),expected)
         checks[mode]['replacement_calls'] = len(events)
         checks[mode]['self_sides'] = sorted({e['side'] for e in events if e['kind']=='self'})
-    old = base/'attention_all_layers'
+    old = base/'05_01_attention_all_layers'
     if not (old/'edited_000.png').exists():
         old = base/'02_1_target_pure_ddim_vs_sa/sa'
     if all((old/f'edited_{view:03d}.png').exists() for view in range(4)):
@@ -49,7 +49,7 @@ def main():
                        np.array(image(old/f'edited_{v:03d}.png')).astype(int)).max()) for v in range(4)))
     else:
         checks['historical_baseline'] = dict(available=False)
-    has_part_masks = all((base/f'attention_part_masks/soft_query_masks/view{v}_256x256.npz').exists() for v in range(4))
+    has_part_masks = all((base/f'05_00_attention_part_masks/soft_query_masks/view{v}_256x256.npz').exists() for v in range(4))
     metrics = []
     for mode in modes:
         for view in range(4):
@@ -60,7 +60,7 @@ def main():
             target_alpha = np.array(Image.open(base/f'1_render_views/target/rgb_{view:03d}.png').convert('RGBA').getchannel('A'),dtype=np.float32)/255
             masks = {}
             if has_part_masks:
-                masks = dict(np.load(base/f'attention_part_masks/soft_query_masks/view{view}_256x256.npz'))
+                masks = dict(np.load(base/f'05_00_attention_part_masks/soft_query_masks/view{view}_256x256.npz'))
                 masks['edit_union'] = masks['common'] + masks['source_only'] + masks['target_only']
             masks['full_image'] = np.ones((256,256),dtype=np.float32)
             masks['foreground'] = np.maximum(source_alpha,target_alpha)

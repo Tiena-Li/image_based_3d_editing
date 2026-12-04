@@ -18,7 +18,7 @@ def main():
     records = {}
     images = {}
     for case in manifest['cases']:
-        root = base/case/'p2p_ablation'
+        root = base/case/'05_03_p2p_ablation'
         data = json.loads((root/'metrics.json').read_text())
         assert all(check['inversion_equal'] and check['reconstruction_equal']
                    for mode,check in data['checks'].items() if mode != 'historical_baseline')

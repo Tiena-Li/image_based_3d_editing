@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 from PIL import Image
 
+from tools.attention.reference_artifacts import artifact_path, deduplicate
 from tools.attention.reference_query import ReferenceQueryProbe, query_differences
 
 DEFAULT_LAYERS = ['input_blocks.1.1.transformer_blocks.0',
@@ -27,7 +28,11 @@ def plot(output):
 
     manifest = json.loads((output / 'manifest.json').read_text())
     inputs = output / 'inputs'
-    images = [np.asarray(Image.open(inputs / name).convert('RGB')) for name in
+    def load_input(name):
+        with Image.open(artifact_path(output, 'inputs/' + name)) as image:
+            rgba = image.convert('RGBA')
+            return np.asarray(Image.alpha_composite(Image.new('RGBA', rgba.size, 'white'), rgba).convert('RGB').resize((256, 256), Image.Resampling.LANCZOS))
+    images = [load_input(name) for name in
               ['reference.png', *[f'source_{v}.png' for v in range(4)]]]
     folder = output / 'queries'
     records = []
@@ -108,7 +113,7 @@ def main():
     parser.add_argument('--baseline', type=Path, help='Optional matched pure-SA output for exact sampling validation')
     parser.add_argument('--verify', action='store_true', help='Run a plain-SA baseline with the same loaded model first')
     opts = parser.parse_args()
-    output = opts.out or Path('results/edithero') / opts.case / 'reference_query'
+    output = opts.out or Path('results/edithero') / opts.case / '05_04_reference_query'
     if opts.plot_only:
         plot(output)
         return
@@ -136,6 +141,9 @@ def main():
             args.out = views.out = opts.baseline
             edit_rendered_views(views, args)
             args.out = views.out = output
+        if not opts.verify and not opts.baseline:
+            # This observer only needs Q/K, not another full editing export.
+            views.save = lambda *args, **kwargs: None
         probe = ReferenceQueryProbe(views.model, output / 'features', opts.record_steps, opts.layers)
         views.p2p = probe
         try:
@@ -145,10 +153,9 @@ def main():
             probe.detach(views.model)
             views.p2p = None
     inputs = output / 'inputs'
-    inputs.mkdir(exist_ok=True)
-    views.target.save(inputs / 'reference.png')
-    for i, image in enumerate(views.images):
-        image.save(inputs / f'source_{i}.png')
+    import os
+    input_refs = {'inputs/reference.png': os.path.relpath(args.new_image, output)}
+    input_refs.update({f'inputs/source_{i}.png': os.path.relpath(args.source_views / f'rgb_{i:03d}.png', output) for i in range(4)})
     validation = dict(observation_only=True, matched_sampling_records=len(records))
     if opts.baseline:
         for prefix in ['source', 'reconstruction', 'edited']:
@@ -162,15 +169,17 @@ def main():
             raise RuntimeError(f'Observer changed sampling or baseline settings differ: {validation}')
         if opts.verify:
             shutil.rmtree(opts.baseline)
-    manifest = dict(case=opts.case, steps=opts.steps, seed=opts.seed,
+    manifest = dict(artifact_references=input_refs, case=opts.case, steps=opts.steps, seed=opts.seed,
                     operation='Compare softmax(Q_source_reference K_source.T) and softmax(Q_target_reference K_source.T)',
                     phase='sampling: source reconstruction and target editing at matching step/t/layer',
                     query_frame=4, key_frames=[0, 1, 2, 3], records=records, validation=validation,
                     baseline=('Same-model verification passed; duplicate baseline artifacts removed' if opts.verify
                               else str(opts.baseline) if opts.baseline else None),
-                    torch_version=torch.__version__, gpu=torch.cuda.get_device_name())
+                    torch_version=torch.__version__, gpu=torch.cuda.get_device_name(), artifact_policy='Q/K and analysis only; shared inputs referenced')
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps(validation, indent=2))
+    if opts.baseline:
+        deduplicate(output, base)
     plot(output)
 
 

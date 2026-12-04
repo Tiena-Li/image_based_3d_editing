@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[2]
     base = project/'results/edithero'/args.case
-    output = base/'attention_part_masks'
+    output = base/'05_00_attention_part_masks'
     meshes = sorted((project/'data/edithero'/args.case).glob('turn[0-9][0-9].glb'))
     if len(meshes) != 2:
         raise ValueError('Expected one source/target pair')

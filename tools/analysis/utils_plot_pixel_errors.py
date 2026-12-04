@@ -6,7 +6,7 @@ from PIL import Image
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-base=Path('results/edithero/plane_nose_replace');run=base/'attention_all_layers';out=run/'pixel_errors';out.mkdir(exist_ok=True)
+base=Path('results/edithero/plane_nose_replace');run=base/'05_01_attention_all_layers';out=run/'pixel_errors';out.mkdir(exist_ok=True)
 def read(p):
  a=np.asarray(Image.open(p).convert('RGB'),dtype=np.float32)/255
  assert a.shape==(256,256,3)
@@ -17,7 +17,7 @@ for v in range(4):
  s=read(run/f'source_{v:03d}.png');t=read(base/f'1_render_views/target/rgb_{v:03d}.png');r=read(run/f'reconstruction_{v:03d}.png');e=read(run/f'edited_{v:03d}.png')
  # Match white compositing used by inference, rather than dropping RGBA alpha.
  p=base/f'1_render_views/target/rgb_{v:03d}.png';im=Image.open(p).convert('RGBA');bg=Image.new('RGBA',im.size,'white');bg.alpha_composite(im);t=np.asarray(bg.convert('RGB'),dtype=np.float32)/255
- masks=dict(np.load(base/f'attention_part_masks/soft_query_masks/view{v}_256x256.npz'))
+ masks=dict(np.load(base/f'05_00_attention_part_masks/soft_query_masks/view{v}_256x256.npz'))
  edit=masks['common']+masks['source_only']+masks['target_only']
  diffs=[abs(e-r).mean(-1),abs(r-s).mean(-1),abs(e-t).mean(-1)]
  for j,a in enumerate([s,t,r,e]+diffs):

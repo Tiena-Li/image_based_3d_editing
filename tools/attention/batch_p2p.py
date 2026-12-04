@@ -36,7 +36,7 @@ def worker(cases, gpu):
     for case in cases:
         start = time.time()
         base = PROJECT/'results/edithero'/case
-        root = base/'p2p_ablation'
+        root = base/'05_03_p2p_ablation'
         root.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONUNBUFFERED='1', OMP_NUM_THREADS='8')
         reused = complete(root)

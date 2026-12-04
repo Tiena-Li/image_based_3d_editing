@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ROWS = [
     ("Source", "Original model", "1_render_views/source/rgb"),
     ("Target GT", "Edited model", "1_render_views/target/rgb"),
-    ("Union mask", "White = editable", "union_masks/mask"),
+    ("Union mask", "White = editable", "00_union_masks/mask"),
     ("SA reconstruction", "Source condition | CFG 1.6", "01_4_source_roundtrip/sa/reconstruction"),
     ("02 / Reconstruction", "Source condition | CFG 1", "02_1_target_pure_ddim_vs_sa/sa/reconstruction"),
     ("02 / Pure SA", "1 target reference | No mask", "02_1_target_pure_ddim_vs_sa/sa/edited"),

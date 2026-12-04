@@ -5,7 +5,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-root=Path('results/edithero/plane_nose_replace/attention_values')
+root=Path('results/edithero/plane_nose_replace/05_02_attention_values')
 layers=json.loads((root/'attention/config.json').read_text())['config']['layers']
 groups=['common','source_only','target_only','unrelated','background']
 results={}
