@@ -170,13 +170,19 @@ def generate_views(
     steps,
     guidance,
     seed,
-    elevation,
-    azimuth_start=0,
+    elevation=None,
     num_views=4,
+    camera=None,
     ip_weight=None,
     text_weight=1.0,
     negative_prompt="",
 ):
+    """Generate views using explicit camera poses or default poses at elevation.
+
+    camera has shape [num_views + 1, 16], including the reference slot.
+    When supplied, it takes precedence over elevation and is used by both
+    conditioning branches. Without camera, elevation is required.
+    """
     use_ddim = issubclass(sampler, DDIMSampler)
 
     if not isinstance(steps, int) or not 1 <= steps <= model.num_timesteps:
@@ -190,8 +196,17 @@ def generate_views(
     if not isfinite(text_weight) or text_weight < 0:
         raise ValueError("text_weight должен быть конечным неотрицательным числом.")
 
-    device = next(model.parameters()).device
-    camera = get_camera(num_views, elevation=elevation, azimuth_start=azimuth_start, extra_view=True).to(device)
+    device, dtype = get_model_device_dtype(model)
+    if camera is None:
+        if elevation is None:
+            raise ValueError("Pass camera or elevation to generate_views.")
+        camera = get_camera(num_views, elevation=elevation, extra_view=True)
+    camera = torch.as_tensor(camera, device=device, dtype=dtype)
+    expected_camera_shape = (num_views + 1, 16)
+    if tuple(camera.shape) != expected_camera_shape:
+        raise ValueError(
+            f"Expected camera shape {expected_camera_shape}, got {tuple(camera.shape)}."
+        )
     num_frames = camera.shape[0]  # 4 ракурса + 1 слот референса
 
     pixels = torch.from_numpy(np.array(reference, dtype=np.float32) / 127.5 - 1)
