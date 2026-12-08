@@ -7,6 +7,11 @@ Alpha:
   --orig_dir/--mask_dir: outside the edit mask, copy the original render (RGBA) as is;
                          inside, foreground = pixels whose color differs from the generation background
 """
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import importlib
 import sys
 from pathlib import Path
@@ -16,12 +21,12 @@ import numpy as np
 import rembg
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "snap_gtr" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from prepare_mv import pad_and_remove_background, prepare_cameras  # noqa: E402
-PRESETS = importlib.import_module("1_render_views").PRESETS  # module name starts with a digit
+PRESETS = importlib.import_module("tools.pipeline.1_render_views").PRESETS  # module name starts with a digit
 
 
 def composite_with_original(gen, orig_file, mask_file, res, bg, thr):

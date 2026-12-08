@@ -1,4 +1,9 @@
-"""Run in extern/ImageDream: PYTHONPATH=. python tools/generate_and_invert.py ref.png 'a toy robot'"""
+"""Run from the repository root: python tools/pipeline/4_generate_and_invert.py ref.png 'a toy robot'"""
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import argparse
 import importlib.util
 import os

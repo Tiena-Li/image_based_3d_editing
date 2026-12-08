@@ -168,24 +168,24 @@ class MemoryEfficientCrossAttention(nn.Module):
         )
         self.attention_op: Optional[Any] = None
 
-    def forward(self, x, context=None, mask=None):
+    def forward(self, x, context=None, mask=None): # attn1: x [1, 5120, 320], attn2: x [5, 1024, 320]
         q = self.to_q(x)
         
-        has_ip = self.with_ip and (context is not None)
-        if has_ip:
-            # context dim [(b frame_num), (77 + img_token), 1024]
-            token_len = context.shape[1]
-            context_ip = context[:, -self.ip_dim:, :]
-            k_ip = self.to_k_ip(context_ip)
-            v_ip = self.to_v_ip(context_ip)
-            context = context[:, :(token_len - self.ip_dim), :]
+        has_ip = self.with_ip and (context is not None) # attn1: self-attn no context, attn2: cross-attn context [5, 93, 1024]
+        if has_ip: # here is to seperate text token and img token, if has img_cond
+            # context dim [(b frame_num), (77 + img_token), 1024], 77 is the num of text token, 16 is the num of img token, 1024 is dim_num of token
+            token_len = context.shape[1] # 93
+            context_ip = context[:, -self.ip_dim:, :] # [5, 16, 1024]
+            k_ip = self.to_k_ip(context_ip) # [5, 16, 320]
+            v_ip = self.to_v_ip(context_ip) # [5, 16, 320]
+            context = context[:, :(token_len - self.ip_dim), :] # [5, 77, 1024]
 
         context = default(context, x)
-        k = self.to_k(context)
-        v = self.to_v(context)
+        k = self.to_k(context) # attn2: k [5, 77, 320]
+        v = self.to_v(context) # attn2: v [5, 77, 320]
 
-        b, _, _ = q.shape
-        q, k, v = map(
+        b, _, _ = q.shape # attn2: q [5, 1024, 320]
+        q, k, v = map( # attn1: [5, 5120, 64], attn2: q [5, 1024, 320] -> [25, 1024, 64], k [5, 77, 320]->[25, 77, 64], v [5, 77, 320]->[25, 77, 64]
             lambda t: t.unsqueeze(3)
             .reshape(b, t.shape[1], self.heads, self.dim_head)
             .permute(0, 2, 1, 3)
@@ -194,29 +194,52 @@ class MemoryEfficientCrossAttention(nn.Module):
             (q, k, v),
         )
 
+        recorder = getattr(self, "_attention_recorder", None)
+
         # actually compute the attention, what we cannot get enough of
-        out = xformers.ops.memory_efficient_attention(
+        out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
             q, k, v, attn_bias=None, op=self.attention_op
         )
+        if recorder is not None:
+            recorder(self, q, k, "main", v=v, av=out)
         
         if has_ip:
-            k_ip, v_ip = map(
-                lambda t: t.unsqueeze(3)
-                .reshape(b, t.shape[1], self.heads, self.dim_head)
-                .permute(0, 2, 1, 3)
-                .reshape(b * self.heads, t.shape[1], self.dim_head)
+            k_ip, v_ip = map( # [5, 16, 320] -> [25, 16, 64]
+                lambda t: t.unsqueeze(3) # k_ip, v_ip from above [5, 16, 320], 320 = 5 heads × 64
+                .reshape(b, t.shape[1], self.heads, self.dim_head) # [5, 16, 320] -> [5, 16, 5, 64]
+                .permute(0, 2, 1, 3) # [5, 5, 16, 64]: [frame_num, head, img_cond_token, head_dim]
+                .reshape(b * self.heads, t.shape[1], self.dim_head) # [25, 16, 64], 25 = 5 * 5
                 .contiguous(),
                 (k_ip, v_ip),
             )
             # actually compute the attention, what we cannot get enough of
-            out_ip = xformers.ops.memory_efficient_attention(
+            out_ip = xformers.ops.memory_efficient_attention( # [25, 1024, 64]
                 q, k_ip, v_ip, attn_bias=None, op=self.attention_op
             )
+            if recorder is not None:
+                recorder(self, q, k_ip, "image", v=v_ip, av=out_ip)
             out = out + self.ip_weight * out_ip
             
+
+        # attn1
+        # Q/K/V: [5, 5120, 64]
+        # attention Q @ K:[5, 5120, 64] @ [5, 64, 5120] → [5, 5120, 5120]
+        # out = attention @ V: [5, 5120, 5120] @ [5, 5120, 64] → [5, 5120, 64]
+
+        # attn2
+        # Q: [25, 1024, 64]
+        # txt branch
+        # K/V: [25, 77, 64]
+        # attention Q @ Kᵀ: [25, 1024, 64] @ [25, 64, 77] → [25, 1024, 77]
+        # out = attention @ V: [25, 1024, 77] @ [25, 77, 64] → [25, 1024, 64]
+        # img branch
+        # K_ip/V_ip: [25, 16, 64]
+        # attention Q @ K_ipᵀ: [25, 1024, 64] @ [25, 64, 16] → [25, 1024, 16]
+        # out_ip = attention @ V_ip: [25, 1024, 16] @ [25, 16, 64] → [25, 1024, 64]
+
         if exists(mask):
             raise NotImplementedError
-        out = (
+        out = ( # attn1: [1, 5120, 320], attn2: [5, 1024, 320]
             out.unsqueeze(0)
             .reshape(b, self.heads, out.shape[1], self.dim_head)
             .permute(0, 2, 1, 3)
@@ -368,16 +391,16 @@ class BasicTransformerBlock3D(BasicTransformerBlock):
         )
 
     def _forward(self, x, context=None, num_frames=1):
-        x = rearrange(x, "(b f) l c -> b (f l) c", f=num_frames).contiguous()
-        x = (
+        x = rearrange(x, "(b f) l c -> b (f l) c", f=num_frames).contiguous() # [5, 1024, 320] -> [1, 5120, 320]
+        x = ( # attn1 [1, 5120, 320]
             self.attn1(
                 self.norm1(x), 
                 context=context if self.disable_self_attn else None
             )
             + x
         )
-        x = rearrange(x, "b (f l) c -> (b f) l c", f=num_frames).contiguous()
-        x = self.attn2(self.norm2(x), context=context) + x
+        x = rearrange(x, "b (f l) c -> (b f) l c", f=num_frames).contiguous() # [1, 5120, 320] -> [5, 1024, 320]
+        x = self.attn2(self.norm2(x), context=context) + x # attn2: x [5, 1024, 320], context [5, 93, 1024] -> x
         x = self.ff(self.norm3(x)) + x
         return x
 
