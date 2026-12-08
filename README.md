@@ -362,3 +362,29 @@ Within each `results/edithero/<case>/`:
 Numbers group experiments, not execution dependencies: `05_05` reads the cache from `05_04`.
 
 Reference-query observation runs save only `features/`, `queries/`, `manifest.json` and `overview.png`. Inputs are referenced in the manifest; standard runs do not export source, reconstruction, edited images or inversion tensors. Explicit `--verify` / `--baseline` runs retain comparison exports for validation.
+
+## DINO feature differences (05_09)
+
+Extract DINOv2 ViT-S/14 patch features for the four source views and the target
+reference using an existing local DINOv2 checkout and checkpoint:
+
+```bash
+python tools/attention/extract_dino_features.py --case plane_nose_replace \
+  --code /path/to/dinov2 --checkpoint /path/to/dinov2_vits14_pretrain.pth
+
+# Redraw from cached features without loading the model
+python tools/attention/plot_dino_difference.py \
+  --out results/edithero/plane_nose_replace/05_09_dino_features
+
+# Requires source_surfaces.npz from the 05_06 geometry experiment
+python tools/analysis/project_dino_to_3d.py --case plane_nose_replace
+```
+
+Requires PyTorch, NumPy, Pillow and Matplotlib; 3D visualization additionally uses
+SciPy and trimesh. Extraction uses CUDA, 448-pixel inputs and a 32×32 patch grid.
+`05_09_dino_features/` stores features, input paths, checkpoint SHA256 and PNG
+comparisons of aligned source-view-0/target cosine distance (no PCA or threshold).
+`geometry_projection/` stores four-view reprojection PNGs, raw maps with validity,
+a point-cloud preview/PLY and a colored source mesh GLB. Only reference-visible
+source surfaces receive evidence; this does not infer hidden or new geometry.
+Mesh vertex colors are an approximate display of the exact cached reprojections.

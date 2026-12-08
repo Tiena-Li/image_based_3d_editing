@@ -24,3 +24,6 @@ snap_gtr/pytorch3d-main/
 snap_gtr/pytorch3d.zip
 
 .vscode/
+
+# Local archived experiments
+/sandbox/
