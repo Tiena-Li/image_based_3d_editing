@@ -168,7 +168,7 @@ class MemoryEfficientCrossAttention(nn.Module):
         )
         self.attention_op: Optional[Any] = None
 
-    def forward(self, x, context=None, mask=None): # attn1: x [1, 5120, 320], attn2: x [5, 1024, 320]
+    def forward(self, x, context=None, mask=None, source=None, attn_alpha=0.0): # attn1: x [1, 5120, 320], attn2: x [5, 1024, 320]
         q = self.to_q(x)
         
         has_ip = self.with_ip and (context is not None) # attn1: self-attn no context, attn2: cross-attn context [5, 93, 1024]
@@ -200,6 +200,27 @@ class MemoryEfficientCrossAttention(nn.Module):
         out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
             q, k, v, attn_bias=None, op=self.attention_op
         )
+
+        if attn_alpha > 0.0:
+            if attn_alpha > 1.0:
+                raise ValueError("attn_alpha cannot be more than 1")
+            if source is None:
+                raise ValueError("source cannot be empty with attn_alpha > 0")
+            source_q = self.to_q(source)
+            source_k = self.to_k(source)
+            source_q, source_k = map(
+                        lambda t: t.unsqueeze(2)
+                        .reshape(b, t.shape[1], self.heads, self.dim_head)
+                        .permute(0, 2, 1, 3)
+                        .reshape(b * self.heads, t.shape[1], self.dim_head)
+                        .contiguous(),
+                        (source_q, source_k),
+                    )
+            source_based_out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
+                source_q, source_k, v, attn_bias=None, op=self.attention_op
+            )
+            out = torch.lerp(out, source_based_out, attn_alpha)
+            
         if recorder is not None:
             recorder(self, q, k, "main", v=v, av=out)
         
@@ -385,22 +406,21 @@ class SpatialTransformer(nn.Module):
 
 
 class BasicTransformerBlock3D(BasicTransformerBlock):
-    def forward(self, x, context=None, num_frames=1):
+    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None):
         return checkpoint(
-            self._forward, (x, context, num_frames), self.parameters(), self.checkpoint
+            self._forward, (x, context, num_frames, attn1_alpha, source), self.parameters(), self.checkpoint
         )
 
-    def _forward(self, x, context=None, num_frames=1):
-        x = rearrange(x, "(b f) l c -> b (f l) c", f=num_frames).contiguous() # [5, 1024, 320] -> [1, 5120, 320]
-        x = ( # attn1 [1, 5120, 320]
-            self.attn1(
-                self.norm1(x), 
-                context=context if self.disable_self_attn else None
-            )
-            + x
-        )
-        x = rearrange(x, "b (f l) c -> (b f) l c", f=num_frames).contiguous() # [1, 5120, 320] -> [5, 1024, 320]
-        x = self.attn2(self.norm2(x), context=context) + x # attn2: x [5, 1024, 320], context [5, 93, 1024] -> x
+    def _forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None):
+        x = rearrange(x, "(b f) l c -> b (f l) c", f=num_frames).contiguous()
+        if source is not None and attn1_alpha:
+            source = self.norm1(rearrange(source, "(b f) l c -> b (f l) c", f=num_frames))
+        x = self.attn1(
+            self.norm1(x), context=context if self.disable_self_attn else None,
+            source=source, attn_alpha=attn1_alpha,
+        ) + x
+        x = rearrange(x, "b (f l) c -> (b f) l c", f=num_frames).contiguous()
+        x = self.attn2(self.norm2(x), context=context) + x
         x = self.ff(self.norm3(x)) + x
         return x
 
@@ -457,7 +477,7 @@ class SpatialTransformer3D(nn.Module):
             self.proj_out = zero_module(nn.Linear(in_channels, inner_dim))
         self.use_linear = use_linear
 
-    def forward(self, x, context=None, num_frames=1):
+    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0):
         # note: if no context is given, cross-attention defaults to self-attention
         if not isinstance(context, list):
             context = [context]
@@ -470,7 +490,17 @@ class SpatialTransformer3D(nn.Module):
         if self.use_linear:
             x = self.proj_in(x)
         for i, block in enumerate(self.transformer_blocks):
-            x = block(x, context=context[i], num_frames=num_frames)
+            if attn1_alpha and not block.disable_self_attn:
+                if b % (2 * num_frames):
+                    raise ValueError("attn1 transfer expects a paired [sources, targets] U-Net batch")
+                source, target = x.chunk(2)
+                src_ctx, tgt_ctx = context[i].chunk(2) if context[i] is not None else (None, None)
+                next_source = block(source, context=src_ctx, num_frames=num_frames)
+                target = block(target, context=tgt_ctx, num_frames=num_frames,
+                               source=source, attn1_alpha=attn1_alpha)
+                x = torch.cat((next_source, target))
+            else:
+                x = block(x, context=context[i], num_frames=num_frames)
         if self.use_linear:
             x = self.proj_out(x)
         x = rearrange(x, "b (h w) c -> b c h w", h=h, w=w).contiguous()

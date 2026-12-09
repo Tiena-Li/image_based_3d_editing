@@ -80,12 +80,12 @@ class TimestepEmbedSequential(nn.Sequential, TimestepBlock):
     support it as an extra input.
     """
 
-    def forward(self, x, emb, context=None, num_frames=1):
+    def forward(self, x, emb, context=None, num_frames=1, attn1_alpha=0.0):
         for layer in self:
             if isinstance(layer, TimestepBlock):
                 x = layer(x, emb)
             elif isinstance(layer, SpatialTransformer3D):
-                x = layer(x, context, num_frames=num_frames)
+                x = layer(x, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
             elif isinstance(layer, SpatialTransformer):
                 x = layer(x, context)
             else:
@@ -902,20 +902,57 @@ class MultiViewUNetModel(nn.Module):
         y=None,
         camera=None,
         num_frames=1,
+        attn1_alpha=0.0,
+        *,
+        source=None,
+        source_cond=None,
+        return_source=False,
         **kwargs,
     ):
         """
         Apply the model to an input batch.
         :param x: an [(N x F) x C x ...] Tensor of inputs. F is the number of frames (views).
         :param timesteps: a 1-D batch of timesteps.
-        :param context: a dict conditioning plugged in via crossattn
+        :param context: text embeddings for cross-attention.
         :param y: an [N] Tensor of labels, if class-conditional.
         :param num_frames: a integer indicating number of frames for tensor reshaping.
+        :param source: optional source latents at the same timestep, frame order and shape as x.
+        :param source_cond: source conditioning dict; omitted entries inherit the target conditions.
+        :param attn1_alpha: source self-attention weight (default zero).
         :return: an [(N x F) x C x ...] Tensor of outputs. F is the number of frames (views).
         """
+        ip = kwargs.get("ip")
+        ip_img = kwargs.get("ip_img")
+        if source is None and (source_cond is not None or return_source):
+            raise ValueError("source_cond and return_source require source latents")
         assert (
             x.shape[0] % num_frames == 0
         ), "[UNet] input batch size must be dividable by num_frames!"
+        if source is not None:
+            if source.shape != x.shape or source.device != x.device or source.dtype != x.dtype:
+                raise ValueError("source and x must have the same shape, device and dtype")
+            source_cond = {} if source_cond is None else source_cond
+            if source_cond.get("num_frames", num_frames) != num_frames:
+                raise ValueError("source and x must use the same num_frames")
+
+            def pair_condition(key, target, rows):
+                original = source_cond.get(key, target)
+                if original is None and target is None:
+                    return None
+                if original is None or target is None or original.shape[1:] != target.shape[1:]:
+                    raise ValueError(f"source and target must have compatible {key} conditioning")
+                return th.cat((original.expand(rows, *original.shape[1:]),
+                               target.expand(rows, *target.shape[1:])))
+
+            # Keep each object's own F-frame sequence intact throughout the U-Net.
+            frames = x.shape[0]
+            context = pair_condition("context", context, frames)
+            camera = pair_condition("camera", camera, frames)
+            ip = pair_condition("ip", ip, frames)
+            ip_img = pair_condition("ip_img", ip_img, frames // num_frames)
+            y = pair_condition("y", y, frames)
+            timesteps = timesteps.expand(frames).repeat(2)
+            x = th.cat((source, x))
         assert (y is not None) == (
             self.num_classes is not None
         ), "must specify y if and only if the model is class-conditional"
@@ -933,8 +970,6 @@ class MultiViewUNetModel(nn.Module):
             assert camera.shape[0] == emb.shape[0]
             emb = emb + self.camera_embed(camera)
         
-        ip = kwargs.get("ip", None)
-        ip_img = kwargs.get("ip_img", None)
         if ip_img is not None:
             x[(num_frames-1)::num_frames, :, :, :] = ip_img
             
@@ -944,14 +979,15 @@ class MultiViewUNetModel(nn.Module):
 
         h = x.type(self.dtype)
         for module in self.input_blocks:
-            h = module(h, emb, context, num_frames=num_frames)
+            h = module(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
             hs.append(h)
-        h = self.middle_block(h, emb, context, num_frames=num_frames)
+        h = self.middle_block(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
         for module in self.output_blocks:
             h = th.cat([h, hs.pop()], dim=1)
-            h = module(h, emb, context, num_frames=num_frames)
+            h = module(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
         h = h.type(x.dtype)
-        if self.predict_codebook_ids:
-            return self.id_predictor(h)
-        else:
-            return self.out(h)
+        prediction = self.id_predictor(h) if self.predict_codebook_ids else self.out(h)
+        if source is None:
+            return prediction
+        source_prediction, target_prediction = prediction.chunk(2)
+        return (source_prediction, target_prediction) if return_source else target_prediction
