@@ -9,14 +9,16 @@ def edit_rendered_views(views, args):
     from PIL import Image
 
     # Set step number and prepare gt_mask
-    steps = 27 if args.inversion_steps is None else args.inversion_steps
-    if not 1 <= args.mask_start_step <= steps:
+    args = args if isinstance(args, dict) else vars(args)
+    steps = args.get('steps', args.get('inversion_steps'))
+    steps = 27 if steps is None else steps
+    if not 1 <= args["mask_start_step"] <= steps:
         raise ValueError("Mask start step must be within the denoising steps")
     mask = None
-    if args.w_gt_mask is not None:
+    if args["w_gt_mask"] is not None:
         masks = []
         for index in range(4):
-            path = args.w_gt_mask / f"mask_{index:03d}.png"
+            path = args["w_gt_mask"] / f"mask_{index:03d}.png"
             if not path.is_file():
                 raise ValueError(f"Missing union mask: {path}")
             with Image.open(path) as image:
@@ -40,9 +42,9 @@ def edit_rendered_views(views, args):
 
     reconstruction, edit, masked_edit, inversion = invert_and_edit(
         views.latent, predict, views.source_cond, views.target_cond,
-        views.betas, steps, 42 if args.seed is None else args.seed, mask=mask,
-        mask_first_step_only=args.mask_first_step_only, mask_start_step=args.mask_start_step,
-        on_clean_prediction=views.save_clean_prediction if args.save_clean_steps else None,
+        views.betas, steps, 42 if args["seed"] is None else args["seed"], mask=mask,
+        mask_first_step_only=args["mask_first_step_only"], mask_start_step=args["mask_start_step"],
+        on_clean_prediction=views.save_clean_prediction if args["save_clean_steps"] else None,
         on_phase=views.set_attention_phase,
     )
     return views.save(reconstruction, edit, "sde_inversion.pt", inversion, masked_edit=masked_edit)

@@ -8,17 +8,24 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.rendering.utils_union_masks import MASK_NODES
+from p2p_attn_control.run_p2p import load_config
 
-PROJECT = Path(__file__).resolve().parents[2]
+PROJECT = Path(__file__).resolve().parents[1]
 MODES = ['baseline', 'self', 'cross', 'both']
+P2P_RUNNER = """import json, sys
+from p2p_attn_control.run_p2p import load_config, run_p2p
+run_p2p(load_config(**json.load(sys.stdin)))
+"""
 
 
 def complete(root):
     try:
         config = json.loads((root/'config.json').read_text())
-        if any(config.get(k) != v for k, v in dict(steps=27,seed=42,self_fraction=.4,cross_fraction=.8).items()):
+        expected = json.loads(json.dumps(load_config(
+            case=root.parent.name, out=root, modes=MODES), default=str))
+        if any(k not in config or config[k] != v for k, v in expected.items()):
             return False
         for mode in MODES:
             for file in ['sde_inversion.pt',*[f'{kind}_{v:03d}.png' for kind in ['source','reconstruction','edited'] for v in range(4)]]:
@@ -27,7 +34,7 @@ def complete(root):
             if mode != 'baseline' and not (root/mode/'p2p_control.json').is_file():
                 return False
         return True
-    except (OSError,ValueError):
+    except (OSError, ValueError, TypeError, KeyError):
         return False
 
 
@@ -42,17 +49,19 @@ def worker(cases, gpu):
         reused = complete(root)
         try:
             with (root/'batch.log').open('w') as log:
-                def run(*args):
+                def run(*args, input_text=None):
                     print('COMMAND',sys.executable,*args,file=log,flush=True)
-                    subprocess.run([sys.executable,*args],cwd=PROJECT,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+                    subprocess.run([sys.executable,*args],cwd=PROJECT,env=env,stdout=log,stderr=subprocess.STDOUT,
+                                   check=True,input=input_text,text=True)
                 for state in ['source','target']:
                     if not all((base/f'1_render_views/{state}/rgb_{v:03d}.png').exists() for v in range(4)):
                         run('tools/pipeline/1_render_views.py','--dataset','edithero','--case',case,'--state',state)
                 if not reused:
-                    run('tools/attention/run_p2p.py','--case',case)
+                    config = load_config(case=case, out=root, modes=MODES)
+                    run('-c', P2P_RUNNER, input_text=json.dumps(config, default=str))
                 if case in MASK_NODES:
                     run('tools/rendering/render_part_masks.py','--case',case)
-                run('tools/analysis/utils_compare_p2p.py','--case',case)
+                run('p2p_attn_control/utils_compare_p2p.py','--case',case)
             outcome = dict(case=case,status='success',reused=reused,gpu=gpu,seconds=round(time.time()-start,2))
         except Exception as error:
             outcome = dict(case=case,status='failed',reused=reused,gpu=gpu,error=str(error),seconds=round(time.time()-start,2))

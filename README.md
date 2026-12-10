@@ -212,36 +212,58 @@ python tools/analysis/utils_plot_drift_steps.py
 
 ## P2P attention replacement trial
 
-```bash
-# Pure SA / self only / image cross only / both (one model load)
-CUDA_VISIBLE_DEVICES=1 python tools/attention/run_p2p.py --case plane_nose_replace
+Edit `p2p_attn_control/p2p_config.json` for all P2P settings, including inputs,
+model paths, sampling parameters and output location. Null input/output paths
+are derived from `dataset` and `case`. Relative paths use the working directory.
+The JSON is loaded as a plain dictionary and passed directly to the pipeline;
+there is no separate config class. The output `config.json` records the complete
+configuration with derived input/output paths filled in.
 
-# Visualize saved results
-python tools/analysis/utils_compare_p2p.py --case plane_nose_replace
+```bash
+CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
 ```
 
-Outputs: `results/edithero/plane_nose_replace/05_03_p2p_ablation/{differences_vs_target.png,report.html,metrics.json}`.
+The single-run entry has no command-line options; edit the JSON to change the
+experiment. Batch runs pass each case's configuration to an independent Python
+process through stdin and call `run_p2p` directly. From Python:
+
+```python
+from p2p_attn_control.run_p2p import load_config, run_p2p
+
+config = load_config("p2p_attn_control/p2p_config.json", case="plane_nose_replace")
+run_p2p(config)
+```
+
+```bash
+# Pure SA / self only / image cross only / both (one model load)
+CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
+
+# Visualize saved results
+python p2p_attn_control/utils_compare_p2p.py --case plane_nose_replace
+```
+
+Outputs: `results/edithero/plane_nose_replace/05_03_p2p_ablation/{differences_vs_target.png,metrics.json}`.
 Experiment subdirectories: `baseline/`, `self/`, `cross/`, `both/`.
-Use `--modes baseline self cross both` to select runs; `--cross-fraction` sets the image cross-attention replacement fraction.
+Set `modes` in the JSON to select runs; `cross_fraction` sets the image cross-attention replacement fraction.
 Defaults: 27 steps, seed 42; self <=16x16 for the first 40% of steps,
 image cross at all layers for the first 80%; text unchanged, no mask blending.
 
 
 ```bash
-# Repeat the P2P trial on robot-cap replacement
-CUDA_VISIBLE_DEVICES=1 python tools/attention/run_p2p.py --case robot_cap_replace
+# Set "case": "robot_cap_replace" in p2p_config.json, then run:
+CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
 python tools/rendering/render_part_masks.py --case robot_cap_replace
-python tools/analysis/utils_compare_p2p.py --case robot_cap_replace
+python p2p_attn_control/utils_compare_p2p.py --case robot_cap_replace
 ```
 
 
 ```bash
 # Run/resume every local EditHero pair (render missing inputs automatically)
-python tools/attention/batch_p2p.py --gpus 1 7
-python tools/analysis/utils_summarize_p2p_batch.py
+python p2p_attn_control/batch_p2p.py --gpus 1 7
+python p2p_attn_control/utils_summarize_p2p_batch.py
 ```
 
-Batch report: `results/edithero/p2p_batch_report.html`.
+Batch summary: `results/edithero/p2p_batch_summary.json`.
 
 ## Mask-free reference-query differences
 
@@ -369,11 +391,11 @@ Extract DINOv2 ViT-S/14 patch features for the four source views and the target
 reference using an existing local DINOv2 checkout and checkpoint:
 
 ```bash
-python tools/attention/extract_dino_features.py --case plane_nose_replace \
+python extract_dino_features/extract_dino_features.py --case plane_nose_replace \
   --code /path/to/dinov2 --checkpoint /path/to/dinov2_vits14_pretrain.pth
 
 # Redraw from cached features without loading the model
-python tools/attention/plot_dino_difference.py \
+python extract_dino_features/plot_dino_difference.py \
   --out results/edithero/plane_nose_replace/05_09_dino_features
 
 # Requires source_surfaces.npz from the 05_06 geometry experiment

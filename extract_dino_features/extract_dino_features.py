@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.image_utils import load_rgb
 
 import argparse
@@ -22,7 +22,7 @@ def main():
     opts = parser.parse_args()
     if Path(opts.case).name != opts.case or opts.case in {".", ".."}:
         parser.error("Use a case directory name")
-    base = Path(__file__).resolve().parents[2] / "results/edithero" / opts.case
+    base = Path(__file__).resolve().parents[1] / "results/edithero" / opts.case
     out = base / "05_09_dino_features"
     out.mkdir(parents=True, exist_ok=True)
     code = opts.code.expanduser().resolve()
@@ -66,7 +66,7 @@ def main():
         scope="Feature extraction/visualization only; no masks, matching, diffusion or generation",
     )
     (out / "config.json").write_text(json.dumps(config, indent=2))
-    from tools.attention.plot_dino_difference import plot_difference
+    from extract_dino_features.plot_dino_difference import plot_difference
 
     plot_difference(out)
     print(json.dumps(config, indent=2))

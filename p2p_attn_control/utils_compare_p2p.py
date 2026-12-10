@@ -1,6 +1,5 @@
 """Compare saved P2P ablations; no inference."""
 import argparse
-import base64
 import json
 from pathlib import Path
 import numpy as np
@@ -113,30 +112,8 @@ def main():
     np.savez_compressed(root/'difference_maps.npz', modes=modes, target=maps)
     raw = dict(checks=checks, metrics=metrics, has_part_masks=has_part_masks)
     (root/'metrics.json').write_text(json.dumps(raw, indent=2)+'\n')
-    encoded = base64.b64encode((root/filename).read_bytes()).decode()
-    html = '''<!doctype html><html><meta charset="utf-8"><title>P2P target errors</title>
-<style>body{font:16px system-ui;max-width:1400px;margin:24px auto}img{max-width:100%}</style>
-<h1>P2P ablation: error relative to Target GT</h1>
-<p>CASE_NAME, seed 42, 27 SA steps. Source-A / target-V replacement. Self uses 4x4, 8x8 and 16x16 layers for steps 1-10; image cross uses all layers for steps 1-21. Text attention unchanged. No mask blending. Only target view 0 conditions editing; views 1-3 are held-out comparisons. Single case and seed.</p>
-''' + f'<img src="data:image/png;base64,{encoded}">' + '''
-<p>Heatmaps share a fixed 0-1 RGB MAE scale. Edit MAE is evaluated on the source/target part union; Other MAE on non-edited object foreground, excluding background. These pixel errors do not measure 3D geometry or perceptual quality.</p>
-<h2>Validation</h2><pre>''' + json.dumps(checks, indent=2) + '</pre><script type="application/json" id="raw-data">' + json.dumps(raw) + '</script></html>'
-    summary = '<h2>Four-view mean RGB MAE</h2><table><tr><th>Mode</th><th>Edit vs target</th><th>Other object vs target</th><th>Other object vs source reconstruction</th></tr>'
-    summary_keys = [('error_vs_target', 'edit_union'), ('error_vs_target', 'unrelated'), ('change_vs_reconstruction', 'unrelated')] if has_part_masks else [('error_vs_target', 'full_image'), ('error_vs_target', 'foreground'), ('change_vs_reconstruction', 'foreground')]
-    if not has_part_masks:
-        summary = summary.replace('Edit vs target', 'Full image vs target').replace('Other object vs target', 'Foreground vs target').replace('Other object vs source reconstruction', 'Foreground vs source reconstruction')
-    for mode in modes:
-        selected = [m for m in metrics if m['mode'] == mode]
-        means = [np.mean([m[key] for m in selected if m['region'] == region])
-                 for key, region in summary_keys]
-        summary += '<tr><td>' + labels[modes.index(mode)].replace('\n', ' / ') + '</td>' + ''.join(f'<td>{value:.5f}</td>' for value in means) + '</tr>'
-    summary += '</table>'
-    html = html.replace('<h2>Validation</h2>', summary + '<h2>Validation</h2>')
-    if not has_part_masks:
-        html = html.replace('Edit MAE is evaluated on the source/target part union; Other MAE on non-edited object foreground, excluding background.', 'No aligned part masks are available for this case. Full MAE uses the whole image; FG MAE uses the source/target foreground union. Neither is an edit-region score.')
-    html = html.replace('CASE_NAME', args.case)
-    (root/'report.html').write_text(html)
     print(json.dumps(checks, indent=2))
+    print(root/'metrics.json')
     print(root/filename)
 
 

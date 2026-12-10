@@ -30,36 +30,38 @@ def resolve_imagedream_checkpoint(root, checkpoint=None):
 
 class ImageDreamViews:
     def __init__(self, args):
-        if args.inversion_steps is not None and not 2 <= args.inversion_steps <= 1000:
+        args = args if isinstance(args, dict) else vars(args)
+        steps = args.get('steps', args.get('inversion_steps'))
+        if steps is not None and not 2 <= steps <= 1000:
             raise ValueError("Inversion steps must be between 2 and 1000")
-        paths = [args.source_views / f"rgb_{index:03d}.png" for index in range(4)]
+        paths = [args["source_views"] / f"rgb_{index:03d}.png" for index in range(4)]
         for path in paths:
             if not path.is_file():
                 raise ValueError(f"Missing source render: {path}")
-        root = resolve_imagedream_root(args.imagedream_root)
-        checkpoint = resolve_imagedream_checkpoint(root, args.imagedream_checkpoint)
+        root = resolve_imagedream_root(args["imagedream_root"])
+        checkpoint = resolve_imagedream_checkpoint(root, args["imagedream_checkpoint"])
         sys.path.insert(0, str(root))
         from imagedream.camera_utils import get_camera
         from imagedream.model_zoo import build_model
 
-        self.out = args.out
+        self.out = args["out"]
         self.model = build_model(IMAGEDREAM_MODEL, ckpt_path=str(checkpoint)).cuda().float().eval()
         self.model.device = "cuda:0"
         self.images = [self.load(path) for path in paths]
-        self.target = self.load(args.new_image) if args.new_image is not None else None
+        self.target = self.load(args["new_image"]) if args["new_image"] is not None else None
         self.latent = self.encode(self.images)
         self.betas = self.model.betas.cpu().numpy()
-        self.common = dict(context=self.model.get_learned_conditioning([args.source_prompt or ""]).repeat(5, 1, 1),
+        self.common = dict(context=self.model.get_learned_conditioning([args["source_prompt"] or ""]).repeat(5, 1, 1),
                            camera=get_camera(4, elevation=40, azimuth_start=15, extra_view=True).cuda(), num_frames=5)
         self.source_cond = self.condition(self.images[0], self.latent[:1])
         self.target_cond = self.condition(self.target, self.encode([self.target])) if self.target is not None else None
         self.p2p = None
         self.attention = None
-        if getattr(args, "attention_config", None) is not None:
+        if args.get("attention_config") is not None:
             from tools.attention.utils_attention import AttentionRecorder
 
-            self.attention = AttentionRecorder(args.attention_config, self.model, paths, args.new_image,
-                                               args.out / "attention", dataset=args.dataset, case=args.case)
+            self.attention = AttentionRecorder(args["attention_config"], self.model, paths, args["new_image"],
+                                               args["out"] / "attention", dataset=args["dataset"], case=args["case"])
 
     @staticmethod
     def load(path):
