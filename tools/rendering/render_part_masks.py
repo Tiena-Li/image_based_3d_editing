@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 from PIL import Image
-from tools.rendering.utils_union_masks import MASK_NODES
-from tools.attention.utils_preview_query_masks import soft_query_regions
+from tools.rendering.utils import MASK_NODES
+from tools.attn_analysis.utils import soft_query_regions
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
             shutil.copyfile(base/'1_render_views/source'/camera.name, camera)
         if not all((folder/f'mask_{i:03d}.png').exists() for i in range(4)):
             command = [shutil.which('blender'), '-b', '-t', '8', '--python-exit-code', '1', '--python',
-                str(project/'tools/rendering/utils_render_glb_blender.py'), '--', str(mesh),
+                str(project/'tools/rendering/render_glb.py'), '--', str(mesh),
                 str(project/'data/edithero_lighting/studio.exr'),
                 str(base/'1_render_views/source/framing.json'), '--mask-node', MASK_NODES[args.case],
                 *map(str,cameras)]

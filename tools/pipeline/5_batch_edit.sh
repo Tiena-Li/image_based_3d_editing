@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 export PYTHONPATH=".$(test -z "${PYTHONPATH:-}" || printf ':%s' "$PYTHONPATH")"
 
 if (( $# == 0 )); then
@@ -33,5 +33,5 @@ for case_name in "$@"; do
   echo "$case_name: target-only SA"
   python tools/pipeline/generate_target_only_sa.py --dataset edithero --case "$case_name" \
     > "$base/logs/target_only_sa.log" 2>&1
-  python tools/analysis/utils_compare_edits.py --dataset edithero --case "$case_name"
+  python tools/attn_analysis/2_compare_edits.py --dataset edithero --case "$case_name"
 done

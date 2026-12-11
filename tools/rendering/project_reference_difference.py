@@ -59,7 +59,7 @@ def main():
     with (output / 'raycast.log').open('w') as log:
         subprocess.run([opts.blender, '-b', '-t', '8', '--factory-startup',
                         '--python-exit-code', '1', '--python',
-                        str(root / 'tools/rendering/utils_surface_correspondence_blender.py'), '--',
+                        str(root / 'tools/rendering/surface_correspondence.py'), '--',
                         str(meshes[0]), str(render / 'framing.json'), str(cache),
                         *[str(render / f'cam_{i:03d}.txt') for i in range(4)]],
                        check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -130,7 +130,7 @@ def main():
     (output / 'config.json').write_text(json.dumps(config,indent=2)+'\n')
     print(json.dumps(config,indent=2));print('Saved:',output / 'overview.png')
 
-    from tools.analysis.utils_difference_masks import export_masks
+    from tools.utils import export_masks
     export_masks(output, difference, maps, valid)
 
 if __name__ == '__main__':

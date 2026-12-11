@@ -25,6 +25,7 @@ snap_gtr/pytorch3d.zip
 
 .vscode/
 
-# Local archived experiments
+# Local experiments and machine-specific setup
 /sandbox/
 /docs/
+/requirements-5090.txt

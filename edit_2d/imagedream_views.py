@@ -58,10 +58,10 @@ class ImageDreamViews:
         self.p2p = None
         self.attention = None
         if args.get("attention_config") is not None:
-            from tools.attention.utils_attention import AttentionRecorder
+            from tools.attn_analysis.utils import AttentionRecorder
 
             self.attention = AttentionRecorder(args["attention_config"], self.model, paths, args["new_image"],
-                                               args["out"] / "attention", dataset=args["dataset"], case=args["case"])
+                                               args["out"] / "attention", dataset=args["dataset"], case=args["case"], mode=args.get("attention_mode"))
 
     @staticmethod
     def load(path):
@@ -102,6 +102,8 @@ class ImageDreamViews:
         Image.fromarray(np.concatenate(self.decode(clean), axis=1)).save(folder / f"step_{index:02d}_t{timestep:04d}.png")
 
     def save(self, reconstruction, edit, artifact_name, artifact, masked_edit=None):
+        if self.attention is not None and not self.attention.save_results:
+            return self.out / "attention"
         reconstructed = self.decode(reconstruction)
         rows = [("source", self.images), ("reconstruction", reconstructed)]
         if edit is not None:

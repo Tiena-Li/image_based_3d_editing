@@ -1,7 +1,5 @@
 # Image-Based 3D Editing
 
-Local RTX 5090 setup and activation: [environment guide](docs/environment-5090.md).
-
 ## 0. Download a case
 
 ```bash
@@ -72,8 +70,8 @@ Outputs: `data/edithero/<case>/turntable/{source,target,comparison}.gif`.
 
 ```bash
 bash tools/pipeline/1_batch_render_views.sh  # source and target for all local cases
-bash tools/pipeline/2_batch_imagedream.sh   # all 7 cases, with and without descriptions
-python tools/analysis/compare_views.py --dataset edithero --case canopy_removal
+bash tools/pipeline/2_batch_imagedream.sh   # configured cases, with and without descriptions
+python tools/attn_analysis/2_compare_views.py --dataset edithero --case canopy_removal
 ```
 
 Generation batches use `own_render_az15_elev40_{w_text,wo_text}`.
@@ -92,7 +90,7 @@ Render both models first; the target reference is `1_render_views/target/rgb_000
 - `--dataset` and `--case` select the rendered inputs. `--source-views DIR` and `--new-image FILE` can be used for custom inputs.
 - `--solver`: `ddim-solver` (default), `miedit-solver` (SA-Solver), or `ddpm-solver` (reserved; not implemented).
 - This entry point uses ImageDream only, not native MIEdit/SD3.5.
-- SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. Automatic masks support the cases listed in `tools/rendering/utils_union_masks.py`; other cases require an aligned mask directory. Masks union the source/target part renders at our cameras, with the existing 9-pixel max filter; official-view masks are not reused.
+- SA options: `--source-only` for a round trip, `--w-union-mask [DIR]` for masked editing, and `--save-clean-steps` for per-step previews. Automatic masks support the cases listed in `tools/rendering/utils.py`; other cases require an aligned mask directory. Masks union the source/target part renders at our cameras, with the existing 9-pixel max filter; official-view masks are not reused.
 - `--mask-first-step-only` blends once; `--mask-start-step N` delays blending (default: every step from step 1).
 - Defaults: DDIM **100 steps**, SA **27 steps**, seed **42**. The examples below use **27 steps for both solvers**. SA source-only reconstruction uses CFG **1.6**; target editing uses CFG **1**.
 - `--source-prompt` sets the shared source/target text (default: empty). `--inversion-steps`, `--seed`, and `--out` override steps, seed, and output. `--imagedream-root` and `--imagedream-checkpoint` override model paths. See `python tools/pipeline/5_edit.py --help` for all options.
@@ -139,274 +137,188 @@ bash tools/pipeline/5_batch_edit.sh archer_shield_replace lantern_shade_replace 
 
 Each case saves `experiments_comparison.png`; run logs stay beside each experiment or in `logs/`. Rerunning overwrites the selected cases' outputs.
 
-## SA presentation panels
+## 6. Attention analysis
+
+Run from the project root. The examples use `plane_nose_replace`. First prepare
+the renders and baselines 01–04 above, or run
+`bash tools/pipeline/5_batch_edit.sh plane_nose_replace`.
 
 ```bash
-python tools/analysis/utils_presentation_sa.py --dataset edithero --case car_leaf_replace
-# Source / VAE / SA round-trip reconstruction only:
-python tools/analysis/utils_presentation_sa.py --dataset edithero --case car_leaf_replace --reconstruction-only
-# Four Source views / one Target reference / Pure SA:
-python tools/analysis/utils_presentation_sa.py --dataset edithero --case car_leaf_replace --editing-only
-# Add the SA + union-mask row:
-python tools/analysis/utils_presentation_sa.py --dataset edithero --case car_leaf_replace --editing-only --with-mask
+case_name=plane_nose_replace
+case_dir="results/edithero/$case_name"
+attn_config=tools/attn_analysis/attention_config.json
 ```
 
-Saves `presentation/sa_main.png` (Source / Target GT / Pure SA / SA + mask)
-and `presentation/sa_overview.png` (all SA comparisons) under the case's results.
-`--reconstruction-only` instead saves the three-row `presentation/sa_reconstruction.png`.
-`--editing-only` saves `presentation/sa_editing.png`, showing only Target View 0 as the reference.
-The single Target reference sits to the right of Source. Add `--with-mask` to include an SA + mask row in `presentation/sa_editing_with_mask.png`.
-Uses saved images only: shared crop/scale, larger labels, no DDIM rows or rerun.
-
-
-## Cache attention results
-
-Run each recording once. Existing cached results can be reused.
+### 0: Prepare and preview query regions
 
 ```bash
-# All-layer self / image cross attention
-PYTHONPATH=. python tools/pipeline/5_edit.py \
-  --dataset edithero --case plane_nose_replace \
+python tools/rendering/render_part_masks.py --case "$case_name"
+python tools/attn_analysis/0_preview_query_masks.py --config "$attn_config"
+```
+
+Render the edited source/target parts and preview soft query regions. Outputs
+are masks, `soft_query_masks/*.npz`, and previews under `05_00_attention_part_masks/`.
+The config currently points to the airplane case; update `query_groups` paths
+when switching cases.
+
+### Record attention
+
+All three modes use `attention_config.json`: `all_layers` records regional
+attention statistics for every configured layer; `values` also records V/AV;
+`image_tokens` records spatial maps for 16 image tokens at one layer. Run the
+modes you need, starting with `all_layers` to save the shared outputs.
+
+```bash
+python tools/pipeline/5_edit.py --dataset edithero --case "$case_name" \
   --solver miedit-solver --inversion-steps 27 --seed 42 \
-  --attention-config tools/attention/attention_all_layers_config.json \
-  --out results/edithero/plane_nose_replace/attention_all_layers
+  --attention-config "$attn_config" --attention-mode all_layers \
+  --out "$case_dir/05_01_attention_all_layers"
 
-# Single-layer spatial maps for all 16 image tokens
-PYTHONPATH=. python tools/pipeline/5_edit.py \
-  --dataset edithero --case plane_nose_replace \
+python tools/pipeline/5_edit.py --dataset edithero --case "$case_name" \
   --solver miedit-solver --inversion-steps 27 --seed 42 \
-  --attention-config tools/attention/attention_image_tokens_config.json \
-  --out results/edithero/plane_nose_replace/05_01_attention_all_layers/image_token_spatial
+  --attention-config "$attn_config" --attention-mode values \
+  --out "$case_dir/05_02_attention_values"
 
-# All-layer V / AV
-PYTHONPATH=. python tools/pipeline/5_edit.py \
-  --dataset edithero --case plane_nose_replace \
+python tools/pipeline/5_edit.py --dataset edithero --case "$case_name" \
   --solver miedit-solver --inversion-steps 27 --seed 42 \
-  --attention-config tools/attention/attention_values_config.json \
-  --out results/edithero/plane_nose_replace/attention_values
+  --attention-config "$attn_config" --attention-mode image_tokens \
+  --out "$case_dir/05_01_attention_all_layers/image_token_spatial"
 ```
 
-## Visualize cached results
+Each run stores data in its output directory under `attention/`, organized by
+phase, branch, step, and layer. `all_layers` also saves source, reconstruction,
+and edited images plus inversion data. The other two modes save analysis data
+only, keeping one copy of the shared outputs.
 
-No inference. Commands below currently target `plane_nose_replace`.
+### 1: Plot cached attention
 
 ```bash
-# All-layer attention
-python tools/attention/utils_plot_self_attention_time.py
-python tools/attention/utils_plot_attention_time.py
-
-# Per-token and all-token spatial maps
-python tools/attention/utils_plot_image_tokens.py \
-  --root results/edithero/plane_nose_replace/05_01_attention_all_layers/image_token_spatial/attention
-
-# V / AV
-python tools/attention/utils_plot_attention_values.py
-
-# Query regions, pixel errors, mask comparison and sampling snapshots
-python tools/attention/utils_preview_query_masks.py \
-  --config tools/attention/attention_all_layers_config.json
-python tools/analysis/utils_plot_pixel_errors.py
-python tools/analysis/utils_compare_mask_blending.py
-python tools/analysis/utils_plot_drift_steps.py
+python tools/attn_analysis/1_plot_all_layers.py --kind both \
+  --root "$case_dir/05_01_attention_all_layers/attention"
+python tools/attn_analysis/1_plot_values.py
+python tools/attn_analysis/1_plot_image_tokens.py \
+  --root "$case_dir/05_01_attention_all_layers/image_token_spatial/attention"
 ```
 
-## P2P attention replacement trial
+| Entry | Purpose | Outputs |
+| --- | --- | --- |
+| `1_plot_all_layers.py` | Compare self/image-cross attention across layers and sampling steps | Curves, overviews, and statistics in `05_01_attention_all_layers/{self,cross_img}/` |
+| `1_plot_values.py` | Compare source/target V and AV features | Feature-difference plots and `feature_metrics.npz` in `05_02_attention_values/` |
+| `1_plot_image_tokens.py` | Inspect the spatial distribution of each image token | Per-token and all-token PNGs alongside the corresponding cache |
 
-Edit `p2p_attn_control/p2p_config.json` for all P2P settings, including inputs,
-model paths, sampling parameters and output location. Null input/output paths
-are derived from `dataset` and `case`. Relative paths use the working directory.
-The JSON is loaded as a plain dictionary and passed directly to the pipeline;
-there is no separate config class. The output `config.json` records the complete
-configuration with derived input/output paths filled in.
+### 2: Compare saved images
+
+Each entry performs a separate optional analysis; they do not form a required
+sequence. Analysis scripts without a case argument currently use the default
+`plane_nose_replace` paths.
+
+| Command | Purpose | Outputs under the case results directory |
+| --- | --- | --- |
+| `python tools/attn_analysis/2_compare_views.py --dataset edithero --case plane_nose_replace` | Compare GT and views generated with/without text | `2_imagedream/*_comparison.png` |
+| `python tools/attn_analysis/2_compare_edits.py --dataset edithero --case plane_nose_replace` | Combine baselines 01–04 and target-only generation | `experiments_comparison.png` |
+| `python tools/attn_analysis/2_compare_mask_blending.py` | Compare pure SA with latent mask blending | Plots and metrics in `05_01_attention_all_layers/mask_comparison/` |
+| `python tools/attn_analysis/2_plot_drift_steps.py` | Inspect per-step clean predictions and regional drift | Plots and metrics in `05_01_attention_all_layers/timestep_drift/` |
+| `python tools/attn_analysis/2_plot_pixel_errors.py` | Measure edit changes and pixel errors relative to GT | Plots, NPZ data, and metrics in `05_01_attention_all_layers/pixel_errors/` |
+
+## 7. P2P attention ablation
+
+Set the case, input paths, steps, output path, and `modes` in
+`tools/attn_control_related/p2p_attn_control/p2p_config.json`. The current backend
+is SA, with four default modes: `baseline`, `self`, `cross`, and `both`.
+
+### 0: Run one case or a batch (choose one)
 
 ```bash
-CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
+python tools/attn_control_related/p2p_attn_control/0_run_p2p.py
+# Or run selected cases as a batch; --gpus selects available GPUs:
+python tools/attn_control_related/p2p_attn_control/0_batch_p2p.py --cases plane_nose_replace --gpus 0
 ```
 
-The single-run entry has no command-line options; edit the JSON to change the
-experiment. Batch runs pass each case's configuration to an independent Python
-process through stdin and call `run_p2p` directly. From Python:
+Load the model once and generate pure-SA and attention-replacement results.
+Each mode saves four views under `05_03_p2p_ablation/{baseline,self,cross,both}/`;
+replacement modes also save `p2p_control.json`. The batch entry compares results
+automatically and reuses completed runs whose configurations match.
 
-```python
-from p2p_attn_control.run_p2p import load_config, run_p2p
+To run GT masked attention, add `gt_masked` to the single-case config
+`modes`. A GT mask selects source/target V at key/value positions before applying
+source attention. `gt_mask_dir` defaults to `00_union_masks/mask_000.png`–`mask_003.png`.
+Outputs go to `gt_masked/` within the same ablation directory. This is separate
+from latent mask blending. The batch entry still runs the default four modes.
 
-config = load_config("p2p_attn_control/p2p_config.json", case="plane_nose_replace")
-run_p2p(config)
-```
+### 1: Compare one case; 2: Summarize a batch
 
 ```bash
-# Pure SA / self only / image cross only / both (one model load)
-CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
-
-# Visualize saved results
-python p2p_attn_control/utils_compare_p2p.py --case plane_nose_replace
+python tools/attn_control_related/p2p_attn_control/1_compare.py --case "$case_name"
+python tools/attn_control_related/p2p_attn_control/2_summarize.py
 ```
 
-Outputs: `results/edithero/plane_nose_replace/05_03_p2p_ablation/{differences_vs_target.png,metrics.json}`.
-Experiment subdirectories: `baseline/`, `self/`, `cross/`, `both/`.
-Set `modes` in the JSON to select runs; `cross_fraction` sets the image cross-attention replacement fraction.
-Defaults: 27 steps, seed 42; self <=16x16 for the first 40% of steps,
-image cross at all layers for the first 80%; text unchanged, no mask blending.
+`1_compare.py` checks inversion/reconstruction consistency and compares modes,
+saving `differences_vs_target.png`, `difference_maps.npz`, and `metrics.json` in
+the ablation directory. Use `--root DIR` to select another output directory.
+After a batch finishes, `2_summarize.py` reads its manifest and writes
+`results/edithero/p2p_batch_summary.json`.
 
+## 8. Reference-query difference
 
 ```bash
-# Set "case": "robot_cap_replace" in p2p_config.json, then run:
-CUDA_VISIBLE_DEVICES=1 python p2p_attn_control/run_p2p.py
-python tools/rendering/render_part_masks.py --case robot_cap_replace
-python p2p_attn_control/utils_compare_p2p.py --case robot_cap_replace
+python tools/attn_control_related/reference_query/0_run.py --case "$case_name" --verify
+# Redraw cached data without rerunning sampling:
+python tools/attn_control_related/reference_query/0_run.py --case "$case_name" --plot-only
 ```
 
+Record source/target reference Q against the same source K and compare query
+distributions. Outputs include Q/K caches in `05_04_reference_query/features/`,
+difference plots and NPZ data in `queries/`, plus `overview.png` and `manifest.json`.
+Input images are referenced at their original paths. `--verify` checks that
+observation does not change sampling. Use an empty output directory for new
+sampling, or `--plot-only` for an existing cache.
+
+## 9. Difference propagation
 
 ```bash
-# Run/resume every local EditHero pair (render missing inputs automatically)
-python p2p_attn_control/batch_p2p.py --gpus 1 7
-python p2p_attn_control/utils_summarize_p2p_batch.py
+python tools/attn_control_related/difference_propagation/0_run.py --case "$case_name"
 ```
 
-Batch summary: `results/edithero/p2p_batch_summary.json`.
+Read the preceding Q/K cache and propagate reference RGB differences through
+attention to four views. Outputs in `05_05_difference_propagation/` include
+`D.npy`, `aggregate.npz`, four-view heatmaps, and `overview.png`. Use `--cache DIR`
+and `--out DIR` to override the cache and output directories.
 
-## Mask-free reference-query differences
+## 10. Geometry difference
 
 ```bash
-python tools/attention/run_reference_query.py --case plane_nose_replace --verify
-python tools/attention/run_reference_query.py --case car_leaf_replace --verify
-# Regenerate images without loading the model:
-python tools/attention/run_reference_query.py --case plane_nose_replace --plot-only
+python tools/rendering/project_reference_difference.py --case "$case_name"
 ```
 
-View `results/edithero/<case>/05_04_reference_query/overview.png` and the per-step,
-per-layer `queries/*_overlay.png` or `*_heatmap.png`. No HTML is generated.
-Defaults: 27 SA steps, seed 42, sampling observations at steps 5/14/23 and
-32/16/8 spatial grids. No point selection, segmentation masks, target alpha,
-or ground-truth part labels participate in analysis.
+Use the source mesh and cameras to project reference RGB differences onto
+visible source surfaces. This uses geometry without attention. Outputs in
+`05_06_geometry_difference/` are `source_surfaces.npz`, `projection.npz`, and
+`overview.png`, with explicit validity for hidden/unknown regions. Requires Blender.
 
-At matching sampling steps and layers, save source-reference Q and target-reference
-Q (fifth spatial frame), and source reconstruction K (first four spatial frames).
-Both reference Q banks query the **same source K**. Compute per-head
-Jensen-Shannon divergence of the two attention distributions at each reference
-position, divided by log(2), then average heads. This yields a nonnegative
-reference change map in [0,1]. It assumes pixel-aligned source and target reference
-views; spatial misalignment and sampling-branch drift can also cause differences.
-The 16 resampled IP-conditioning tokens are not used.
-
-For each head, the mean of source/target attention distributes reference query
-changes to source keys. Normalize by incoming attention mass and sum over heads
-and queries to form four source change maps. Source/target reference positions
-are compared directly, not aligned by a learned correspondence. These are
-candidate change signals, not guaranteed semantic edit regions.
-
-`overview.png` shows inputs, continuous differences averaged equally across the
-selected steps/layers, and automatic Otsu candidate masks. Thresholding uses
-full-image aggregate maps with no GT/foreground filtering. The display uses a
-shared case-level 99th-percentile range; raw [0,1] JSD values are in NPZ.
-Otsu uses this clipped range, so candidates depend on that scaling; these masks
-are exploratory outputs, not validated segmentations or generation controls.
-Individual white-on-black candidate PNGs are saved in `queries/`.
-
-Raw Q/K remain in `features/*.npz`; differences and aggregate maps are in
-`queries/*.npz`. `--plot-only` replaces only derived images/data. `--record-steps`,
-`--layers`, `--steps`, `--seed` and `--out` configure new runs. `--verify` runs
-plain SA with the same loaded model first and checks exact inversion and pixel
-equality; duplicate baseline outputs are removed after successful validation.
-
-## Direct image difference propagated to four views
+To export candidate binary masks from propagation or geometry results, run:
 
 ```bash
-python tools/attention/propagate_reference_difference.py --case plane_nose_replace
-python tools/attention/propagate_reference_difference.py --case car_leaf_replace
+python tools/attn_analysis/2_export_difference_masks.py \
+  "$case_dir/05_05_difference_propagation" "$case_dir/05_06_geometry_difference"
 ```
 
-Requires saved Q/K from `run_reference_query.py`. View
-`results/edithero/<case>/05_05_difference_propagation/overview.png` for continuous
-reference D and four-view M, or `inputs_difference.png` for the aligned input pair
-and direct difference. Per-step/layer PNGs are saved alongside the overview.
-No model inference, geometry, segmentation, point selection, thresholding or
-generation changes are performed in this step.
+Read continuous difference maps and write `masks/` and `masks_overview.png`
+in each directory. These are exploratory candidate regions, not generation controls.
 
-`D = mean_RGB(abs(source_view0 - target_reference))` uses the white-composited
-256x256 RGB cache inputs. Area resize D to each query grid; compute
-`A = softmax(Q_target_reference @ K_source.T / sqrt(dim))` per head,
-jointly over four source views' keys, then average heads. Propagate using
-`M(j) = sum_i D(i)*A(i,j) / sum_i A(i,j)` to normalize incoming attention mass.
-Per-record M are bilinearly resized to 256x256 and averaged equally across the
-cached steps/layers. Source-reference Q is not used in this variant.
-
-Raw [0,1] values are saved in `D.npy`, per-record NPZ, and `aggregate.npz`
-(keys `D`, `M`). D displays on 0–1; all M plots for one case share a 0–99th
-percentile display range recorded in `config.json`. Display clipping is not
-applied to saved arrays. Standalone `M_source_*.png` use this same colormap/range.
-Diffuse attention can still spread changes to unrelated parts; these continuous
-maps are candidates for later investigation.
-
-## Geometry-only difference projection
+## 11. DINO feature difference
 
 ```bash
-python tools/rendering/project_reference_difference.py --case plane_nose_replace
-python tools/rendering/project_reference_difference.py --case car_leaf_replace
+python tools/attn_control_related/extract_dino_features/0_extract_dino_features.py \
+  --case "$case_name" --code /path/to/dinov2 --checkpoint /path/to/dinov2_vits14_pretrain.pth
+# Extraction already plots the results; this command redraws cached features:
+python tools/attn_control_related/extract_dino_features/1_plot_dino_difference.py \
+  --out "$case_dir/05_07_dino_features"
+# Requires source_surfaces.npz from the geometry-difference step above:
+python tools/attn_control_related/extract_dino_features/2_project_to_3d.py --case "$case_name"
 ```
 
-Images: `results/edithero/<case>/05_06_geometry_difference/overview.png`. Uses aligned
-source view 0 / target RGB differences, the **source** mesh, existing source
-framing and cameras. No attention, semantic masks, thresholding or generation
-changes. Requires Blender (`--blender` overrides its executable).
-
-Ray-cast each view onto the source mesh, project the surface point into the
-reference camera, and sample D only if the reference camera's first ray hit is
-the same surface. This backward warp avoids sparse forward-splat holes. Source
-geometry is treated as opaque triangles. Depth, positions, reference UV and
-visibility are saved in `source_surfaces.npz`; `projection.npz` contains D, four
-transferred M maps, explicit validity, and reference changes outside the source
-silhouette. No target mesh geometry is read for projection.
-
-The overview shows inputs, overlays, raw maps, and visibility coverage. Gray
-means **unknown**, not no change; only source surfaces visible in the reference
-have evidence. New geometry outside the source silhouette and hidden back
-surfaces are not inferred. All D/M panels share one display scale. Pixel-center
-self-projection, identity D round-trip and raycast/render silhouette agreement
-are checked and recorded in `config.json` before images are generated.
-
-## Experiment directory numbering
-
-Within each `results/edithero/<case>/`:
-
-| Directory | Purpose |
-| --- | --- |
-| `00_union_masks` | Prepare union masks |
-| `01_*`–`04_*` | Existing reconstruction/editing experiments |
-| `05_00_attention_part_masks` | Prepare attention analysis masks |
-| `05_01_attention_all_layers` | All-layer attention |
-| `05_02_attention_values` | V / AV analysis |
-| `05_03_p2p_ablation` | P2P intervention ablations |
-| `05_04_reference_query` | Reference Q/K cache and query differences |
-| `05_05_difference_propagation` | Propagate direct image differences |
-| `05_06_geometry_difference` | Geometry-only difference projection |
-
-Numbers group experiments, not execution dependencies: `05_05` reads the cache from `05_04`.
-
-Reference-query observation runs save only `features/`, `queries/`, `manifest.json` and `overview.png`. Inputs are referenced in the manifest; standard runs do not export source, reconstruction, edited images or inversion tensors. Explicit `--verify` / `--baseline` runs retain comparison exports for validation.
-
-## DINO feature differences (05_09)
-
-Extract DINOv2 ViT-S/14 patch features for the four source views and the target
-reference using an existing local DINOv2 checkout and checkpoint:
-
-```bash
-python extract_dino_features/extract_dino_features.py --case plane_nose_replace \
-  --code /path/to/dinov2 --checkpoint /path/to/dinov2_vits14_pretrain.pth
-
-# Redraw from cached features without loading the model
-python extract_dino_features/plot_dino_difference.py \
-  --out results/edithero/plane_nose_replace/05_09_dino_features
-
-# Requires source_surfaces.npz from the 05_06 geometry experiment
-python tools/analysis/project_dino_to_3d.py --case plane_nose_replace
-```
-
-Requires PyTorch, NumPy, Pillow and Matplotlib; 3D visualization additionally uses
-SciPy and trimesh. Extraction uses CUDA, 448-pixel inputs and a 32×32 patch grid.
-`05_09_dino_features/` stores features, input paths, checkpoint SHA256 and PNG
-comparisons of aligned source-view-0/target cosine distance (no PCA or threshold).
-`geometry_projection/` stores four-view reprojection PNGs, raw maps with validity,
-a point-cloud preview/PLY and a colored source mesh GLB. Only reference-visible
-source surfaces receive evidence; this does not infer hidden or new geometry.
-Mesh vertex colors are an approximate display of the exact cached reprojections.
+`0_` extracts DINOv2 patch features for four source images and one target
+reference, saving `05_07_dino_features/{features.npz,difference.npz,overview.png,config.json}`.
+`1_` redraws the differences. `2_` projects feature differences onto visible
+source surfaces, saving four-view reprojection plots, a point-cloud PLY, and
+a colored mesh GLB under `geometry_projection/`.
