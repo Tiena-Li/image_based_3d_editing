@@ -29,3 +29,4 @@ snap_gtr/pytorch3d.zip
 /sandbox/
 /docs/
 /requirements-5090.txt
+*.npz
