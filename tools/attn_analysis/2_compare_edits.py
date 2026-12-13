@@ -14,7 +14,7 @@ def main():
     rows = [
         ("Source GT", "1_render_views/source/rgb"),
         ("Target GT", "1_render_views/target/rgb"),
-        ("Union mask (white = edit)", "union_masks/mask"),
+        ("Union mask (white = edit)", "00_union_masks/mask"),
         ("01: SA round trip (CFG 1.6)", "01_4_source_roundtrip/sa/reconstruction"),
         ("02: DDIM reconstruction (CFG 1)", "02_1_target_pure_ddim_vs_sa/ddim/reconstruction"),
         ("02: DDIM edit", "02_1_target_pure_ddim_vs_sa/ddim/edited"),

@@ -56,6 +56,8 @@ model:
     clip_config:
       target: imagedream.ldm.modules.encoders.modules.FrozenOpenCLIPEmbedder
       params:
+        # CLIP weights are included in the ImageDream checkpoint.
+        version: null
         freeze: True
         layer: "penultimate"
         ip_mode: "local_resample"

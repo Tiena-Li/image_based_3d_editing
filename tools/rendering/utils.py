@@ -20,7 +20,7 @@ MASK_NODES = {
 
 def prepare_union_masks(dataset, case, source_views):
     case_dir = source_views.parent.parent
-    output = case_dir / "union_masks"
+    output = case_dir / "00_union_masks"
     names = [f"mask_{index:03d}.png" for index in range(4)]
     if all((output / name).is_file() for name in names):
         return output
@@ -37,7 +37,7 @@ def prepare_union_masks(dataset, case, source_views):
     blender = shutil.which("blender")
     if blender is None:
         raise ValueError("Blender is required to generate union masks")
-    renderer = Path(__file__).with_name("utils_render_glb_blender.py").resolve()
+    renderer = Path(__file__).with_name("render_glb.py").resolve()
     data_dir = renderer.parents[2] / "data"
     meshes = sorted((data_dir / dataset / case).glob("turn[0-9][0-9].glb"))
     if len(meshes) != 2:

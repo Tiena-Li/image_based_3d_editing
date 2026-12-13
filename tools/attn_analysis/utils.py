@@ -1,4 +1,8 @@
 """Inspect folded ImageDream Q/K automatically or at debugger breakpoints."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import json
 import math
 from pathlib import Path
@@ -200,13 +204,25 @@ def regional_attention_means(queries, keys, regions, chunk_size=64):
     return torch.where(mass[:, None, None] > 0, totals / mass[:, None, None], float("nan"))
 
 
+def load_attention_config(path, mode=None):
+    """Resolve one recording mode into the flat options saved with the cache."""
+    data = json.loads(Path(path).read_text())
+    selected = mode or data['mode']
+    if selected not in data['modes']:
+        raise ValueError(f"Unknown attention mode: {selected}; choose from {list(data['modes'])}")
+    config = {**data['defaults'], **data['modes'][selected]}
+    return {key: value for key, value in config.items() if value is not None}
+
+
 class AttentionRecorder:
-    def __init__(self, config_path, model, source_paths, target_path, output, *, dataset=None, case=None):
-        with Path(config_path).open() as stream:
-            config = json.load(stream)
-        allowed = {"layers", "steps", "phases", "branches", "kinds", "view", "point", "box", "mask", "query_groups", "image_tokens", "statistics_only", "record_values"}
+    def __init__(self, config_path, model, source_paths, target_path, output, *, dataset=None, case=None, mode=None):
+        config = load_attention_config(config_path, mode)
+        allowed = {"layers", "steps", "phases", "branches", "kinds", "view", "point", "box", "mask", "query_groups", "image_tokens", "statistics_only", "record_values", "save_results"}
         if set(config) - allowed:
             raise ValueError(f"Unknown attention options: {sorted(set(config) - allowed)}")
+        self.save_results = config.get("save_results", True)
+        if type(self.save_results) is not bool:
+            raise ValueError("save_results must be a boolean")
         self.layers = config.get("layers", ["middle_block"])
         self.steps = config.get("steps", [1, 14, 27])
         self.phases = config.get("phases", ["edit"])
@@ -241,7 +257,7 @@ class AttentionRecorder:
         elif len(self.selection) != 1:
             raise ValueError("Choose exactly one attention query selector: point, box or mask")
         if self.selection.get("mask") == "union":
-            from tools.rendering.utils_union_masks import prepare_union_masks
+            from tools.rendering.utils import prepare_union_masks
 
             folder = prepare_union_masks(dataset, case, Path(source_paths[0]).parent)
             self.selection["mask"] = folder / f"mask_{self.view if self.view < 4 else 0:03d}.png"
@@ -302,7 +318,6 @@ class AttentionRecorder:
             return
         if self.query_groups is not None:
             side = math.isqrt(q.shape[1] // 5 if kind == "attn1" else q.shape[1])
-            from tools.attention.utils_preview_query_masks import soft_query_regions
             regions = soft_query_regions(self.query_groups, side)
             groups = {key: np.flatnonzero(mask).tolist() for key, mask in regions.items()}
             summary = dict(side=side, resize="area", partition="256x256 alpha min/max", groups=groups,
@@ -364,3 +379,26 @@ class AttentionRecorder:
             weights = np.asarray(metadata["weights"]).reshape(module.heads, 5, -1)
             metadata["attention_mass_per_frame"] = weights.sum(axis=-1).tolist()
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+
+
+# ---- Soft query regions shared with part-mask rendering ----
+def soft_query_regions(paths, side=256):
+    import torch.nn.functional as F
+
+    def read(path, alpha=False):
+        with Image.open(path) as image:
+            plane = image.convert('RGBA').getchannel('A') if alpha else image.convert('L')
+            if plane.size != (256, 256):
+                raise ValueError(f'Expected aligned 256x256 input: {path}')
+            return np.asarray(plane, dtype=np.float32) / 255
+    (source, target) = (read(paths['source']), read(paths['target']))
+    edit = np.maximum(source, target)
+    foreground = np.maximum.reduce([read(paths['source_image'], True), read(paths['target_image'], True), edit])
+    regions = dict(common=np.minimum(source, target), source_only=np.maximum(source - target, 0), target_only=np.maximum(target - source, 0), unrelated=foreground - edit, background=1 - foreground)
+    values = torch.from_numpy(np.stack(list(regions.values())))[None]
+    resized = F.interpolate(values, size=(side, side), mode='area')[0].numpy()
+    return dict(zip(regions, resized))
+# ---- RGB helpers for image comparisons ----
+def read_rgb(path):
+    with Image.open(path) as image:
+        return np.asarray(image.convert('RGB'), dtype=np.float32) / 255

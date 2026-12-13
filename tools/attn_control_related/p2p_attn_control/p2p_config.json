@@ -1,0 +1,22 @@
+{
+  "dataset": "edithero",
+  "case": "plane_nose_replace",
+  "backend": "sa",
+  "steps": 27,
+  "seed": 42,
+  "modes": ["baseline", "self", "cross", "both"],
+  "self_fraction": 0.4,
+  "cross_fraction": 0.8,
+  "source_views": null,
+  "new_image": null,
+  "source_prompt": "",
+  "out": null,
+  "imagedream_root": null,
+  "imagedream_checkpoint": null,
+  "attention_config": null,
+  "mask_start_step": 1,
+  "w_gt_mask": null,
+  "gt_mask_dir": null,
+  "mask_first_step_only": false,
+  "save_clean_steps": false
+}
