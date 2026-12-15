@@ -18,6 +18,11 @@ P2P_RUNNER = """import json, sys
 from tools.attn_control_related.p2p_attn_control import load_config, run_p2p
 run_p2p(load_config(**json.load(sys.stdin)))
 """
+RENDER_RUNNER = """import json, sys
+from argparse import Namespace
+from importlib import import_module
+import_module('tools.pipeline.1_render_views').main(Namespace(**json.load(sys.stdin)))
+"""
 
 
 def complete(root):
@@ -57,7 +62,8 @@ def worker(cases, gpu):
                                    check=True,input=input_text,text=True)
                 for state in ['source','target']:
                     if not all((base/f'1_render_views/{state}/rgb_{v:03d}.png').exists() for v in range(4)):
-                        run('tools/pipeline/1_render_views.py','--dataset','edithero','--case',case,'--state',state)
+                        run('-c', RENDER_RUNNER, input_text=json.dumps(
+                            dict(dataset='edithero', case=case, state=state)))
                 if not reused:
                     config = load_config(case=case, out=root, modes=MODES)
                     run('-c', P2P_RUNNER, input_text=json.dumps(config, default=str))

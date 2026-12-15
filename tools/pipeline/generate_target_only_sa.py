@@ -3,9 +3,10 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import argparse
 import sys
 from pathlib import Path
+
+from tools.pipeline_config import load_config
 
 import numpy as np
 import torch
@@ -16,16 +17,12 @@ from MIEdit.scheduling_MIEdit_SD3_5 import SASolverScheduler
 
 
 @torch.inference_mode()
-def main():
-    parser = argparse.ArgumentParser(description='Generate four views from one target image with SA-Solver.')
-    parser.add_argument('--dataset', required=True)
-    parser.add_argument('--case', required=True)
-    parser.add_argument('--out', type=Path)
-    args = parser.parse_args()
+def main(args=None):
+    args = args or load_config('target_only')
     case_dir = Path('results') / args.dataset / args.case
     target_image = case_dir / '1_render_views/target/rgb_000.png'
     if not target_image.is_file():
-        parser.error(f'Missing target render: {target_image}')
+        raise FileNotFoundError(target_image)
     out = args.out or case_dir / 'baseline_target_only_sa_from_noise'
     root = resolve_imagedream_root()
     sys.path.insert(0, str(root))
@@ -45,8 +42,8 @@ def main():
     betas = model.betas.cpu().numpy()
     scheduler = SASolverScheduler(trained_betas=betas, num_train_timesteps=len(betas),
                                   use_flow_sigmas=False, prediction_type='epsilon')
-    scheduler.set_timesteps(27, device=ref_latent.device)
-    generator = torch.Generator(device=ref_latent.device).manual_seed(42)
+    scheduler.set_timesteps(args.inversion_steps, device=ref_latent.device)
+    generator = torch.Generator(device=ref_latent.device).manual_seed(args.seed)
     def draw_noise():
         return torch.randn((4, *ref_latent.shape[1:]), device=ref_latent.device, dtype=ref_latent.dtype, generator=generator)
 

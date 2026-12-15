@@ -2,6 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+config_file=$(mktemp /tmp/pipeline-generate.XXXXXX.json)
+trap 'rm -f "$config_file"' EXIT
 
 while IFS='|' read -r case_name text; do
   for mode in w_text wo_text; do
@@ -9,11 +11,16 @@ while IFS='|' read -r case_name text; do
     if [[ "$mode" == wo_text ]]; then
       prompt=""
     fi
-    python tools/pipeline/2_imagedream_inpaint.py \
-      --dataset edithero --case "$case_name" \
-      --ref_source own_render --camera_elev 40 \
-      --text "$prompt" \
-      --name "own_render_az15_elev40_$mode"
+    python - "$config_file" "$case_name" "$prompt" "$mode" <<'PY'
+import json, sys
+from pathlib import Path
+config = json.loads(Path('tools/pipeline/config.json').read_text())
+config['common']['case'] = sys.argv[2]
+config['profiles']['batch_generate'] = {'generate': dict(
+    text=sys.argv[3], name='own_render_az15_elev40_' + sys.argv[4])}
+Path(sys.argv[1]).write_text(json.dumps(config))
+PY
+    python tools/pipeline/2_imagedream_inpaint.py --config "$config_file" --profile batch_generate
   done
 done <<'CASES'
 canopy_removal|a small house with an uncovered porch, without a porch canopy

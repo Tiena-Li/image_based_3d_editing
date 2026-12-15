@@ -1,0 +1,142 @@
+{
+    "common": {
+        "dataset": "edithero",
+        "case": "plane_nose_replace",
+        "seed": 42,
+        "gtr_seed": 2025,
+        "gpu": 0,
+        "imagedream_root": null,
+        "imagedream_checkpoint": null
+    },
+    "cases_config": "tools/pipeline/cases.json",
+    "runtime": {
+        "paths": {
+            "gtr_root": "snap_gtr",
+            "gtr_dependencies": ".deps/gtr",
+            "dinov2_root": "/data3_nfs_clientshare/share/models/facebook/jepa-wms/torch/hub/facebookresearch_dinov2_main",
+            "dinov2_checkpoint": "/data3_nfs_clientshare/share/models/facebook/jepa-wms/torch/hub/checkpoints/dinov2_vits14_pretrain.pth",
+            "blender": "/data1/test_user/envs/3d-editing/bin/blender"
+        },
+        "python_paths": {
+            "reconstruct": [
+                "{gtr_dependencies}",
+                "{gtr_root}",
+                "{gtr_root}/scripts",
+                "{gtr_root}/pytorch3d-main"
+            ],
+            "merge": []
+        },
+        "path_prepend": {
+            "reconstruct": [
+                "{gtr_dependencies}/bin"
+            ],
+            "merge": []
+        },
+        "env": {
+            "CUDA_HOME": "/usr/local/cuda-12.8",
+            "NUMBA_CACHE_DIR": "/tmp/numba-gtr",
+            "MPLCONFIGDIR": "/tmp/mpl-gtr",
+            "TORCH_EXTENSIONS_DIR": "/tmp/torch-gtr",
+            "MAX_JOBS": "4",
+            "OMP_NUM_THREADS": "8",
+            "PYTHONUNBUFFERED": "1"
+        }
+    },
+    "download": {
+        "cases": null,
+        "out_dir": "data/edithero",
+        "cache_dir": "data/.edithero_archives/dba807e8c98f995bc0fad144da38b574d4539fb5",
+        "mirror": false
+    },
+    "render": {
+        "state": "source"
+    },
+    "generate": {
+        "ref_source": "own_render",
+        "camera_elev": 40,
+        "name": "view0_w_text",
+        "views_dir": null,
+        "mask_dir": null,
+        "seed": 23
+    },
+    "generate_invert": {
+        "image": "results/{dataset}/{case}/1_render_views/target/rgb_000.png",
+        "out": "results/{dataset}/{case}/generated-inversion"
+    },
+    "edit": {
+        "solver": "miedit-solver",
+        "source_views": null,
+        "new_image": null,
+        "source_only": false,
+        "source_prompt": "",
+        "w_gt_mask": null,
+        "mask_first_step_only": false,
+        "mask_start_step": 1,
+        "save_clean_steps": false,
+        "attention_config": null,
+        "attention_mode": null,
+        "inversion_steps": 27,
+        "out": "results/{dataset}/{case}/debug_pure_sa"
+    },
+    "reconstruct": {
+        "mode": "both",
+        "views_dir": null
+    },
+    "merge": {
+        "green_threshold": 0.5,
+        "dilation": 3,
+        "dino_cosine_threshold": 0.2
+    },
+    "fusion_3d": {
+        "source_glb": "results/{dataset}/{case}/06_p2p_reconstruction/source.glb",
+        "source_reconstructed_glb": "results/{dataset}/{case}/06_p2p_reconstruction/source_reconstructed.glb",
+        "reconstructed_glb": "results/{dataset}/{case}/06_p2p_reconstruction/reconstructed.glb",
+        "source_features": "results/{dataset}/{case}/06_p2p_reconstruction/source_features.pt",
+        "reconstructed_features": "results/{dataset}/{case}/06_p2p_reconstruction/edited_features.pt",
+        "candidate_resolution": 256,
+        "candidate_distance_fraction": 0.02,
+        "candidate_feature_cosine": 0.8,
+        "dino_difference": "results/{dataset}/{case}/05_07_dino_features/difference.npz",
+        "reference_camera": "results/{dataset}/{case}/06_p2p_reconstruction/source_input/cam_000.txt",
+        "dino_difference_threshold": 0.2
+    },
+    "target_only": {
+        "out": "results/{dataset}/{case}/baseline_target_only_sa_from_noise",
+        "inversion_steps": 27
+    },
+    "profiles": {
+        "attention": {
+            "edit": {
+                "attention_config": "tools/attn_analysis/attention_config.json",
+                "attention_mode": "all_layers",
+                "out": "results/{dataset}/{case}/debug_attention_stages"
+            }
+        },
+        "source_roundtrip": {
+            "edit": {
+                "source_only": true
+            }
+        },
+        "ddim": {
+            "edit": {
+                "solver": "ddim-solver"
+            }
+        },
+        "sa": {
+            "edit": {
+                "solver": "miedit-solver"
+            }
+        },
+        "sa_mask": {
+            "edit": {
+                "w_gt_mask": true
+            }
+        },
+        "sa_mask_clean": {
+            "edit": {
+                "w_gt_mask": true,
+                "save_clean_steps": true
+            }
+        }
+    }
+}

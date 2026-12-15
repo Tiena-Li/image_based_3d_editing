@@ -1,14 +1,15 @@
-"""Run from the repository root: python tools/pipeline/4_generate_and_invert.py ref.png 'a toy robot'"""
+"""Generate and invert views using the shared pipeline config."""
 
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import argparse
 import importlib.util
 import os
 from pathlib import Path
 import sys
+
+from tools.pipeline_config import load_config
 
 
 def locate_imagedream():
@@ -49,15 +50,11 @@ from imagedream.ldm.models.diffusion.ddim import DDIMSampler
 
 
 @torch.no_grad()
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("image")
-    parser.add_argument("prompt", help="Short description of the reference")
-    parser.add_argument("--out", default="generated-inversion")
-    args = parser.parse_args()
+def main(args=None):
+    args = args or load_config('generate_invert')
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    torch.manual_seed(42)
+    torch.manual_seed(args.seed)
 
     model = build_model("sd-v2.1-base-4view-ipmv").cuda().eval()
     model.device = "cuda"

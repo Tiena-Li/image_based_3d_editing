@@ -1,0 +1,170 @@
+{
+    "archer_shield_replace": {
+        "generate": {
+            "text": "an archer holding a metal-framed wooden shield upright"
+        },
+        "generate_invert": {
+            "prompt": "an archer holding a metal-framed wooden shield upright"
+        }
+    },
+    "canopy_removal": {
+        "generate": {
+            "text": "a small house with an uncovered porch, without a porch canopy"
+        },
+        "generate_invert": {
+            "prompt": "a small house with an uncovered porch, without a porch canopy"
+        }
+    },
+    "car_leaf_replace": {
+        "generate": {
+            "text": "a toy car with one bright green serrated leaf extending backward from its rear attachment"
+        },
+        "generate_invert": {
+            "prompt": "a toy car with one bright green serrated leaf extending backward from its rear attachment"
+        }
+    },
+    "chair_armrests_add": {
+        "generate": {
+            "text": "a chair with two mechanical metal armrests with curved hooks"
+        },
+        "generate_invert": {
+            "prompt": "a chair with two mechanical metal armrests with curved hooks"
+        }
+    },
+    "character_boots_add": {
+        "generate": {
+            "text": "a character wearing tall black boots with straps and buckles"
+        },
+        "generate_invert": {
+            "prompt": "a character wearing tall black boots with straps and buckles"
+        }
+    },
+    "figure_head_replace": {
+        "generate": {
+            "text": "a stylized game character with an orange-brown head and tall flat-top brown hair"
+        },
+        "generate_invert": {
+            "prompt": "a stylized game character with an orange-brown head and tall flat-top brown hair"
+        }
+    },
+    "lantern_cap_replace": {
+        "generate": {
+            "text": "a lantern with a weathered zinc chimney cap, a flared collar and a ring of vent holes"
+        },
+        "generate_invert": {
+            "prompt": "a lantern with a weathered zinc chimney cap, a flared collar and a ring of vent holes"
+        }
+    },
+    "lantern_red_cap_replace": {
+        "generate": {
+            "text": "a lantern with a bright red ribbed top cap"
+        },
+        "generate_invert": {
+            "prompt": "a lantern with a bright red ribbed top cap"
+        }
+    },
+    "lantern_shade_replace": {
+        "generate": {
+            "text": "a lantern with a white conical lampshade made of translucent mesh fabric"
+        },
+        "generate_invert": {
+            "prompt": "a lantern with a white conical lampshade made of translucent mesh fabric"
+        }
+    },
+    "microphone_grille_retexture": {
+        "generate": {
+            "text": "a microphone with an antique bronze grille, engraved vines and dark woven metal mesh"
+        },
+        "generate_invert": {
+            "prompt": "a microphone with an antique bronze grille, engraved vines and dark woven metal mesh"
+        }
+    },
+    "mushroom_removal": {
+        "generate": {
+            "text": "a cluster of mushrooms without a tall central mushroom"
+        },
+        "generate_invert": {
+            "prompt": "a cluster of mushrooms without a tall central mushroom"
+        }
+    },
+    "plane_nose_replace": {
+        "generate": {
+            "text": "a yellow toy airplane with a yellow funnel nose"
+        },
+        "generate_invert": {
+            "prompt": "a yellow toy airplane with a yellow funnel nose"
+        }
+    },
+    "robot_arm_replace": {
+        "generate": {
+            "text": "a floating robot with a black articulated left arm and a claw hand"
+        },
+        "generate_invert": {
+            "prompt": "a floating robot with a black articulated left arm and a claw hand"
+        }
+    },
+    "robot_cap_replace": {
+        "generate": {
+            "text": "a robot with a tactical cap with a brim and structured crown"
+        },
+        "generate_invert": {
+            "prompt": "a robot with a tactical cap with a brim and structured crown"
+        }
+    },
+    "robot_head_replace": {
+        "generate": {
+            "text": "a robot with a broad teal block-shaped head and two raised square eye panels"
+        },
+        "generate_invert": {
+            "prompt": "a robot with a broad teal block-shaped head and two raised square eye panels"
+        }
+    },
+    "robot_ring_replace": {
+        "generate": {
+            "text": "a creature with a perforated slotted brake disc"
+        },
+        "generate_invert": {
+            "prompt": "a creature with a perforated slotted brake disc"
+        }
+    },
+    "snowman_hat_removal": {
+        "generate": {
+            "text": "a snowman without a hat"
+        },
+        "generate_invert": {
+            "prompt": "a snowman without a hat"
+        }
+    },
+    "teacup_replace": {
+        "generate": {
+            "text": "a turquoise-and-white teacup with a gold rim and a handle on a saucer"
+        },
+        "generate_invert": {
+            "prompt": "a turquoise-and-white teacup with a gold rim and a handle on a saucer"
+        }
+    },
+    "tower_roof_removal": {
+        "generate": {
+            "text": "a stone tower without its blue conical roof"
+        },
+        "generate_invert": {
+            "prompt": "a stone tower without its blue conical roof"
+        }
+    },
+    "toy_car_wheels_replace": {
+        "generate": {
+            "text": "a toy car with yellow spoked front wheels and a thin front axle"
+        },
+        "generate_invert": {
+            "prompt": "a toy car with yellow spoked front wheels and a thin front axle"
+        }
+    },
+    "wagon_canopy_replace": {
+        "generate": {
+            "text": "a wagon with a gray fabric canopy over four wooden arch ribs"
+        },
+        "generate_invert": {
+            "prompt": "a wagon with a gray fabric canopy over four wooden arch ribs"
+        }
+    }
+}

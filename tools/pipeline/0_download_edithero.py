@@ -1,6 +1,5 @@
 """Download official EditHero pairs without modifying the assets."""
 
-import argparse
 import hashlib
 import json
 import shutil
@@ -8,6 +7,10 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.pipeline_config import load_config
 
 
 REVISION = "dba807e8c98f995bc0fad144da38b574d4539fb5"
@@ -119,19 +122,14 @@ def download_case(case, root, cache, base):
     print(f"Saved {destination}; reference: {destination / reference}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", nargs="+", choices=sorted(CASES), required=True)
-    parser.add_argument("--out-dir", type=Path, default=Path("data/edithero"))
-    parser.add_argument("--cache-dir", type=Path, default=Path("data/.edithero_archives") / REVISION)
-    parser.add_argument("--mirror", action="store_true", help="Use hf-mirror.com instead of huggingface.co")
-    args = parser.parse_args()
+def main(args=None):
+    args = args or load_config('download')
     base = REPO.replace("huggingface.co", "hf-mirror.com") if args.mirror else REPO
     try:
-        for case in args.case:
+        for case in args.cases or [args.case]:
             download_case(case, args.out_dir, args.cache_dir, base)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"EditHero download failed: {error}\n")
+        raise SystemExit(f"EditHero download failed: {error}") from error
 
 
 if __name__ == "__main__":

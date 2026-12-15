@@ -27,6 +27,7 @@ snap_gtr/pytorch3d.zip
 
 # Local experiments and machine-specific setup
 /sandbox/
+/.deps/
 /docs/
 /requirements-5090.txt
 *.npz

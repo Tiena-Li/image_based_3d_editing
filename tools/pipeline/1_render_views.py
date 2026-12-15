@@ -11,6 +11,8 @@ import trimesh
 from PIL import Image
 
 GTR_ROOT = Path(__file__).resolve().parents[2] / "snap_gtr"
+sys.path.insert(0, str(GTR_ROOT.parent))
+from tools.pipeline_config import load_config
 sys.path.insert(0, str(GTR_ROOT))
 sys.path.insert(0, str(GTR_ROOT / "scripts"))
 sys.path.insert(0, str(GTR_ROOT.parent / "ImageDream/extern/ImageDream"))
@@ -29,11 +31,9 @@ PRESETS = {
 }
 
 
-@click.command()
-@click.option("--dataset", type=click.Choice(["edithero"]), required=True)
-@click.option("--case", "case_name", required=True)
-@click.option("--state", type=click.Choice(["source", "target"]), default="source", show_default=True)
-def main(dataset, case_name, state):
+def main(args=None):
+    args = args or load_config('render')
+    dataset, case_name, state = args.dataset, args.case, args.state
     if Path(case_name).name != case_name or case_name == "..":
         raise click.BadParameter("use a case directory name, not a path", param_hint="--case")
     case_dir = Path("data") / dataset / case_name

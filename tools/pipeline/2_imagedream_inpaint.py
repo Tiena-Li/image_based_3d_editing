@@ -12,6 +12,8 @@ from PIL import Image
 from torchvision import transforms as T
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tools.pipeline_config import load_config
 IMAGEDREAM_ROOT = ROOT / "ImageDream" / "extern" / "ImageDream"
 sys.path.insert(0, str(IMAGEDREAM_ROOT))
 
@@ -47,16 +49,11 @@ def load_edit_mask(path):
     return 1.0 - m
 
 
-@click.command()
-@click.option("--dataset", type=click.Choice(["edithero", "realworld", "imagedream"]), required=True)
-@click.option("--case", "case_name", required=True)
-@click.option("--ref_source", type=click.Choice(["own_render", "default_dataset"]), default="own_render", show_default=True)
-@click.option("--text", type=str, required=True)
-@click.option("--camera_elev", type=float, default=40.0, show_default=True)
-@click.option("--name", default="view0_w_text", show_default=True, help="Output subdirectory under 2_imagedream")
-@click.option("--views_dir", type=click.Path(path_type=Path), help="Source views rgb_000..003 for masked editing")
-@click.option("--mask_dir", type=click.Path(path_type=Path), help="Edit masks mask_000..003 (white = edit)")
-def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mask_dir):
+def main(args=None):
+    args = args or load_config('generate')
+    dataset, case_name = args.dataset, args.case
+    ref_source, text, camera_elev = args.ref_source, args.text, args.camera_elev
+    name, views_dir, mask_dir = args.name, args.views_dir, args.mask_dir
     started = time.perf_counter()
     if Path(case_name).name != case_name or case_name == "..":
         raise click.BadParameter("use a case directory name, not a path", param_hint="--case")
@@ -75,7 +72,7 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
     out_dir.mkdir(parents=True, exist_ok=True)
     num_frames = NUM_VIEWS + 1  # The last frame holds the reference, not an output view.
     device = "cuda"
-    set_seed(23)
+    set_seed(args.seed)
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     load_started = time.perf_counter()
@@ -128,7 +125,7 @@ def main(dataset, case_name, ref_source, text, camera_elev, name, views_dir, mas
         "torch_version": torch.__version__,
         "reference": str(ref),
         "prompt": text + ", 3d asset",
-        "seed": 23,
+        "seed": args.seed,
         "camera_elevation": camera_elev,
         "masked_editing": mask_dir is not None,
         "model_load_seconds": round(load_seconds, 3),
