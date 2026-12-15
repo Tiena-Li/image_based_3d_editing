@@ -5,7 +5,8 @@ from pathlib import Path
 
 
 class P2PControl:
-    def __init__(self, model, steps, mode, self_fraction=0.4, cross_fraction=0.8, value_masks=None):
+    def __init__(self, model, steps, mode, self_fraction=0.4, cross_fraction=0.8, value_masks=None,
+                 layers=None, step_range=None, self_max_side=16):
         if mode not in {"self", "cross", "both"}:
             raise ValueError("P2P mode must be self, cross or both")
         if not all(0 <= x <= 1 for x in (self_fraction, cross_fraction)):
@@ -17,7 +18,12 @@ class P2PControl:
         self.value_masks = value_masks
         self.value_mask_cache = {}
         self.mode = mode
+        self.layers = layers
+        self.self_max_side = self_max_side
+        self.start_step = 1 if step_range is None else step_range[0]
         self.limits = {"self": int(steps * self_fraction), "cross": int(steps * cross_fraction)}
+        if step_range is not None:
+            self.limits = {"self": step_range[1], "cross": step_range[1]}
         self.modules = {}
         for name, module in model.named_modules():
             if module.__class__.__name__ == "MemoryEfficientCrossAttention":
@@ -39,6 +45,8 @@ class P2PControl:
             return None
         index, timestep, branch = self.current
         name = self.modules[id(module)]
+        if self.layers is not None and not any(layer in name for layer in self.layers):
+            return None
         if path == "image":
             kind = "cross"
             side = math.isqrt(q.shape[1])
@@ -48,11 +56,11 @@ class P2PControl:
             side = math.isqrt(count)
             if remainder or side * side != count:
                 raise ValueError("Expected five-frame square spatial self attention")
-            if side > 16:
+            if self.self_max_side is not None and side > self.self_max_side:
                 return None
         else:
             return None  # Text attention is unchanged.
-        if (self.mode != "both" and self.mode != kind) or index > self.limits[kind]:
+        if (self.mode != "both" and self.mode != kind) or not self.start_step <= index <= self.limits[kind]:
             return None
         key = (index, timestep, name, kind)
         if self.phase == "reconstruction" and branch == "source":
@@ -99,7 +107,8 @@ class P2PControl:
         output = Path(output)
         output.mkdir(parents=True, exist_ok=True)
         (output / "p2p_control.json").write_text(json.dumps(dict(
-            mode=self.mode, replacement_steps=self.limits, self_max_side=16,
+            mode=self.mode, replacement_steps=self.limits, start_step=self.start_step,
+            layers=self.layers, self_max_side=self.self_max_side,
             frames=5, text="unchanged", operation=("A_source @ (M * V_target + (1-M) * V_source)"
                        if self.value_masks is not None else "A_source @ V_target"),
             value_masked=self.value_masks is not None,

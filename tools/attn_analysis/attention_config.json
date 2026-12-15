@@ -62,10 +62,10 @@
     ],
     "view": 0,
     "query_groups": {
-      "source": "results/edithero/plane_nose_replace/05_00_attention_part_masks/source/mask_000.png",
-      "target": "results/edithero/plane_nose_replace/05_00_attention_part_masks/target/mask_000.png",
-      "source_image": "results/edithero/plane_nose_replace/1_render_views/source/rgb_000.png",
-      "target_image": "results/edithero/plane_nose_replace/1_render_views/target/rgb_000.png"
+      "source": "results/{dataset}/{case}/05_00_attention_part_masks/source/mask_000.png",
+      "target": "results/{dataset}/{case}/05_00_attention_part_masks/target/mask_000.png",
+      "source_image": "results/{dataset}/{case}/1_render_views/source/rgb_000.png",
+      "target_image": "results/{dataset}/{case}/1_render_views/target/rgb_000.png"
     },
     "statistics_only": true,
     "save_results": true

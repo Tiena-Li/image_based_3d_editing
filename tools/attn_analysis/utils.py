@@ -217,6 +217,9 @@ def load_attention_config(path, mode=None):
 class AttentionRecorder:
     def __init__(self, config_path, model, source_paths, target_path, output, *, dataset=None, case=None, mode=None):
         config = load_attention_config(config_path, mode)
+        if 'query_groups' in config:
+            config['query_groups'] = {key: path.format(dataset=dataset, case=case)
+                                      for key, path in config['query_groups'].items()}
         allowed = {"layers", "steps", "phases", "branches", "kinds", "view", "point", "box", "mask", "query_groups", "image_tokens", "statistics_only", "record_values", "save_results"}
         if set(config) - allowed:
             raise ValueError(f"Unknown attention options: {sorted(set(config) - allowed)}")
