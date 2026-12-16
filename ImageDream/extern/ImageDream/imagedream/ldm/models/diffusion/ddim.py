@@ -13,6 +13,35 @@ from ...modules.diffusionmodules.util import (
 )
 
 
+def guided_prediction(model, x, t, cond, uncond, guidance, cond_kwargs=None):
+    """Keep the batched CFG path unless only the conditional branch needs source views."""
+    if uncond is None or guidance == 1.0:
+        return model.apply_model(x, t, cond, **(cond_kwargs or {}))
+
+    if cond_kwargs:
+        # ImageDream writes the reference frame in-place on the unpaired branch.
+        baseline = model.apply_model(x.clone(), t, uncond)
+        prediction = model.apply_model(x, t, cond, **cond_kwargs)
+    else:
+        def combine(negative, positive):
+            if isinstance(positive, list):
+                return [torch.cat([negative[i], item]) for i, item in enumerate(positive)]
+            if torch.is_tensor(positive):
+                return torch.cat([negative, positive])
+            if negative != positive:
+                raise ValueError("CFG branches disagree on non-tensor conditioning")
+            return positive
+
+        if isinstance(cond, dict):
+            both = {key: combine(uncond[key], value) for key, value in cond.items()}
+        else:
+            both = combine(uncond, cond)
+        baseline, prediction = model.apply_model(
+            torch.cat([x, x]), torch.cat([t, t]), both
+        ).chunk(2)
+    return baseline + guidance * (prediction - baseline)
+
+
 class DDIMSampler(object):
     def __init__(self, model, schedule="linear", **kwargs):
         super().__init__()
@@ -21,9 +50,8 @@ class DDIMSampler(object):
         self.schedule = schedule
 
     def register_buffer(self, name, attr):
-        if type(attr) == torch.Tensor:
-            if attr.device != torch.device("cuda"):
-                attr = attr.to(torch.device("cuda"))
+        if torch.is_tensor(attr):
+            attr = attr.to(self.model.betas.device)
         setattr(self, name, attr)
 
     def make_schedule(
@@ -39,7 +67,7 @@ class DDIMSampler(object):
         assert (
             alphas_cumprod.shape[0] == self.ddpm_num_timesteps
         ), "alphas have to be defined for each timestep"
-        to_torch = lambda x: x.clone().detach().to(torch.float32).to(self.model.device)
+        to_torch = lambda x: x.clone().detach().to(torch.float32)
 
         self.register_buffer("betas", to_torch(self.model.betas))
         self.register_buffer("alphas_cumprod", to_torch(alphas_cumprod))
@@ -171,6 +199,8 @@ class DDIMSampler(object):
         corrector_kwargs=None,
         unconditional_guidance_scale=1.0,
         unconditional_conditioning=None,
+        step_params=None,
+        mask_trajectory=None,
         **kwargs,
     ):
         device = self.model.betas.device
@@ -196,6 +226,8 @@ class DDIMSampler(object):
             )
             timesteps = self.ddim_timesteps[:subset_end]
 
+        if mask_trajectory is not None:
+            img = torch.lerp(img, mask_trajectory[-1].to(img), mask)
         intermediates = {"x_inter": [img], "pred_x0": [img]}
         time_range = (
             reversed(range(0, timesteps))
@@ -208,13 +240,15 @@ class DDIMSampler(object):
             index = total_steps - i - 1
             ts = torch.full((b,), step, device=device, dtype=torch.long)
 
-            if mask is not None:
+            if mask is not None and mask_trajectory is None:
                 assert x0 is not None
-                img_orig = self.model.q_sample(
-                    x0, ts
-                )  # TODO: deterministic forward pass?
+                img_orig = self.model.q_sample(x0, ts)
                 img = img_orig * mask + (1.0 - mask) * img
 
+            scale, cond_kwargs = (
+                next(step_params) if step_params is not None
+                else (unconditional_guidance_scale, None)
+            )
             outs = self.p_sample_ddim(
                 img,
                 cond,
@@ -226,11 +260,16 @@ class DDIMSampler(object):
                 noise_dropout=noise_dropout,
                 score_corrector=score_corrector,
                 corrector_kwargs=corrector_kwargs,
-                unconditional_guidance_scale=unconditional_guidance_scale,
+                unconditional_guidance_scale=scale,
                 unconditional_conditioning=unconditional_conditioning,
+                cond_kwargs=cond_kwargs,
                 **kwargs,
             )
             img, pred_x0 = outs
+            if mask_trajectory is not None:
+                # The saved path includes the clean endpoint at index zero.
+                preserved = x0 if index == 0 else mask_trajectory[index].to(img)
+                img = torch.lerp(img, preserved, mask)
             if callback:
                 callback(i)
             if img_callback:
@@ -259,40 +298,15 @@ class DDIMSampler(object):
         unconditional_guidance_scale=1.0,
         unconditional_conditioning=None,
         dynamic_threshold=None,
+        cond_kwargs=None,
         **kwargs,
     ):
         b, *_, device = *x.shape, x.device
 
-        if unconditional_conditioning is None or unconditional_guidance_scale == 1.0:
-            model_output = self.model.apply_model(x, t, c)
-        else:
-            x_in = torch.cat([x] * 2)
-            t_in = torch.cat([t] * 2)
-            if isinstance(c, dict):
-                assert isinstance(unconditional_conditioning, dict)
-                c_in = dict()
-                for k in c:
-                    if isinstance(c[k], list):
-                        c_in[k] = [
-                            torch.cat([unconditional_conditioning[k][i], c[k][i]])
-                            for i in range(len(c[k]))
-                        ]
-                    elif isinstance(c[k], torch.Tensor):
-                        c_in[k] = torch.cat([unconditional_conditioning[k], c[k]])
-                    else:
-                        assert c[k] == unconditional_conditioning[k]
-                        c_in[k] = c[k]
-            elif isinstance(c, list):
-                c_in = list()
-                assert isinstance(unconditional_conditioning, list)
-                for i in range(len(c)):
-                    c_in.append(torch.cat([unconditional_conditioning[i], c[i]]))
-            else:
-                c_in = torch.cat([unconditional_conditioning, c])
-            model_uncond, model_t = self.model.apply_model(x_in, t_in, c_in).chunk(2)
-            model_output = model_uncond + unconditional_guidance_scale * (
-                model_t - model_uncond
-            )
+        model_output = guided_prediction(
+            self.model, x, t, c, unconditional_conditioning,
+            unconditional_guidance_scale, cond_kwargs,
+        )
 
         if self.model.parameterization == "v":
             print("using v!")

@@ -80,12 +80,15 @@ class TimestepEmbedSequential(nn.Sequential, TimestepBlock):
     support it as an extra input.
     """
 
-    def forward(self, x, emb, context=None, num_frames=1, attn1_alpha=0.0):
+    def forward(self, x, emb, context=None, num_frames=1, attn1_alpha=0.0, attn2_image_alpha=0.0):
         for layer in self:
             if isinstance(layer, TimestepBlock):
                 x = layer(x, emb)
             elif isinstance(layer, SpatialTransformer3D):
-                x = layer(x, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
+                x = layer(
+                    x, context, num_frames=num_frames,
+                    attn1_alpha=attn1_alpha, attn2_image_alpha=attn2_image_alpha,
+                )
             elif isinstance(layer, SpatialTransformer):
                 x = layer(x, context)
             else:
@@ -903,6 +906,7 @@ class MultiViewUNetModel(nn.Module):
         camera=None,
         num_frames=1,
         attn1_alpha=0.0,
+        attn2_image_alpha=0.0,
         *,
         source=None,
         source_cond=None,
@@ -919,10 +923,19 @@ class MultiViewUNetModel(nn.Module):
         :param source: optional source latents at the same timestep, frame order and shape as x.
         :param source_cond: source conditioning dict; omitted entries inherit the target conditions.
         :param attn1_alpha: source self-attention weight (default zero).
-        :return: an [(N x F) x C x ...] Tensor of outputs. F is the number of frames (views).
+        :param attn2_image_alpha: source image cross-attention weight (default zero).
+        :return: predictions for x, or (source, target) predictions when return_source=True.
         """
         ip = kwargs.get("ip")
         ip_img = kwargs.get("ip_img")
+        if not 0 <= attn2_image_alpha <= 1:
+            raise ValueError("attn2_image_alpha must be between 0 and 1")
+        if attn2_image_alpha:
+            # A doubled CFG batch alone does not identify a source/target pair.
+            if source is None:
+                raise ValueError("Image attention transfer requires source latents")
+            if not self.with_ip or self.ip_dim <= 0 or ip is None:
+                raise ValueError("Image attention transfer requires image conditioning")
         if source is None and (source_cond is not None or return_source):
             raise ValueError("source_cond and return_source require source latents")
         assert (
@@ -977,14 +990,19 @@ class MultiViewUNetModel(nn.Module):
             ip_emb = self.image_embed(ip)
             context = torch.cat((context, ip_emb), 1)
 
+        attention_kwargs = dict(
+            num_frames=num_frames,
+            attn1_alpha=attn1_alpha,
+            attn2_image_alpha=attn2_image_alpha,
+        )
         h = x.type(self.dtype)
         for module in self.input_blocks:
-            h = module(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
+            h = module(h, emb, context, **attention_kwargs)
             hs.append(h)
-        h = self.middle_block(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
+        h = self.middle_block(h, emb, context, **attention_kwargs)
         for module in self.output_blocks:
             h = th.cat([h, hs.pop()], dim=1)
-            h = module(h, emb, context, num_frames=num_frames, attn1_alpha=attn1_alpha)
+            h = module(h, emb, context, **attention_kwargs)
         h = h.type(x.dtype)
         prediction = self.id_predictor(h) if self.predict_codebook_ids else self.out(h)
         if source is None:

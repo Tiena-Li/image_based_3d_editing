@@ -77,41 +77,39 @@ class ImageDreamDDPMInversion(ImageDreamDDIMInversion):
     """
 
     method = "ddpm"
-
-    def __init__(self, model, steps=100):
-        if model.parameterization != "eps":
-            raise ValueError("This implementation requires epsilon prediction")
-        self.model = model
-        self.sampler = DDPMSampler(model)
-        self.sampler.make_schedule(ddim_num_steps=steps, verbose=False)
+    sampler_cls = DDPMSampler
 
     def _alphas(self, z):
         return self.sampler.ddim_alphas.to(z), self.sampler.ddim_alphas_prev.to(z)
 
-    def _reverse_mean(self, z, index, cond, uncond, guidance):
+    def _reverse_mean(self, z, index, cond, uncond, guidance, cond_kwargs=None):
         alphas, previous = self._alphas(z)
         a = alphas[index]
-        eps = self._eps(z, self.timesteps[index], cond, uncond, guidance)
+        eps = self._eps(z, self.timesteps[index], cond, uncond, guidance, cond_kwargs)
         pred_z0 = (z - (1 - a).sqrt() * eps) / a.sqrt()
         if index == 0:
             return pred_z0, z.new_zeros(())
         return self.sampler.ddpm_posterior(a, previous[index], z, pred_z0)
 
     @torch.no_grad()
-    def invert(self, z0, cond, uncond=None, guidance=1.0, *, noises=None, generator=None):
+    def invert(self, z0, cond, uncond=None, guidance=1.0, *, noises=None, generator=None,
+               source=None, source_cond=None):
         """Invert with reverse noises [S,4,4,H,W], sampled only if omitted.
 
         ``noises[i]`` belongs to ``timesteps[i]``; noises[0] has no effect.
         A local ``torch.Generator`` controls sampling when noises is None.
+        For attention transfer, align source with trajectory[:-1].
         """
         z = _latent(z0, "z0")
         noises = _noises(noises, len(self.timesteps), z, "noises", generator)
         noises[0].zero_()
         trajectory = [z.cpu().clone()]
         alphas, previous = self._alphas(z)
-        source_t = 0
-        for index, target_t in enumerate(tqdm(self.timesteps, desc="DDPM inversion")):
-            eps = self._eps(z, source_t, cond, uncond, guidance)
+        params = self._step_params("inversion", z, uncond, guidance, source, source_cond)
+        times = self._model_timesteps("inversion")
+        for index, source_t in enumerate(tqdm(times, desc="DDPM inversion")):
+            scale, cond_kwargs = next(params)
+            eps = self._eps(z, source_t, cond, uncond, scale, cond_kwargs)
             a, b = alphas[index], previous[index]
             retention = a / b
             variance = (1 - retention) * (1 - b) / (1 - a)
@@ -120,19 +118,20 @@ class ImageDreamDDPMInversion(ImageDreamDDIMInversion):
                 (1 - retention) / (1 - a).sqrt()
             ) * eps
             trajectory.append(z.cpu().clone())
-            source_t = target_t
         return z, torch.stack(trajectory), noises.cpu()
 
     @torch.no_grad()
     def reconstruct(
         self, zT, cond, uncond=None, guidance=1.0, *, noises,
-        mask=None, x0=None, trajectory=None,
+        mask=None, x0=None, trajectory=None, phase="restore", source=None, source_cond=None,
+        return_trajectory=False,
     ):
         """Denoise with explicit reverse noises; never draw additional noise.
 
         White mask values preserve the saved source trajectory and, at the
         endpoint, x0. Masked editing requires both trajectory and original x0.
         No stochastic q_sample calls are used, so masked edits are repeatable.
+        Attention source follows model call order, e.g. trajectory[1:].flip(0).
         """
         z = _latent(zT, "zT")
         if noises is None:
@@ -152,12 +151,19 @@ class ImageDreamDDPMInversion(ImageDreamDDIMInversion):
             keep = _prepare_mask(mask, z)
             z = keep * path[-1].to(z) + (1 - keep) * z
 
+        params = self._restore_params(phase, z, uncond, guidance, source, source_cond)
+        history = [z] if return_trajectory else None
         for index in tqdm(range(len(self.timesteps) - 1, -1, -1), desc="DDPM reconstruction"):
-            mean, variance = self._reverse_mean(z, index, cond, uncond, guidance)
+            scale, cond_kwargs = next(params)
+            mean, variance = self._reverse_mean(z, index, cond, uncond, scale, cond_kwargs)
             z = mean + variance.sqrt() * noises[index]
             if keep is not None:
-                source = x0 if index == 0 else path[index].to(z)
-                z = keep * source + (1 - keep) * z
+                preserved = x0 if index == 0 else path[index].to(z)
+                z = keep * preserved + (1 - keep) * z
+            if history is not None:
+                history.append(z)
+        if history is not None:
+            return z, torch.stack(history[::-1]).cpu()
         return z
 
 
@@ -178,14 +184,20 @@ class ImageDreamEditFriendlyDDPMInversion(ImageDreamDDPMInversion):
 
     method = "edit_friendly_ddpm"
 
+    def _inversion_timesteps(self):
+        # Reverse noises are recovered from the noisiest auxiliary view first.
+        return self.timesteps[::-1]
+
     @torch.no_grad()
-    def invert(self, z0, cond, uncond=None, guidance=1.0, *, forward_noises=None, generator=None):
+    def invert(self, z0, cond, uncond=None, guidance=1.0, *, forward_noises=None, generator=None,
+               source=None, source_cond=None):
         """Return (zT, CPU trajectory, CPU recovered reverse noises).
 
         forward_noises: independent auxiliary epsilons [S,4,4,H,W] in
         ascending time order. Each x_t = sqrt(alpha_t)*z0 + sqrt(1-alpha_t)*eps_t.
         These are different from the recovered reverse noises returned here.
         Supplying every forward noise avoids all random draws.
+        Attention source is in descending time order, e.g. trajectory[1:].flip(0).
         """
         z0 = _latent(z0, "z0")
         count = len(self.timesteps)
@@ -200,9 +212,11 @@ class ImageDreamEditFriendlyDDPMInversion(ImageDreamDDPMInversion):
 
         # The direction matters: carry the corrected x_s into the next model
         # call so floating-point roundoff does not accumulate on reconstruction.
+        params = self._step_params("inversion", z0, uncond, guidance, source, source_cond)
         for index in tqdm(range(count - 1, -1, -1), desc="Edit-Friendly DDPM inversion"):
             z = trajectory[index + 1].to(z0)
-            mean, variance = self._reverse_mean(z, index, cond, uncond, guidance)
+            scale, cond_kwargs = next(params)
+            mean, variance = self._reverse_mean(z, index, cond, uncond, scale, cond_kwargs)
             if index > 0:
                 noise = (trajectory[index].to(z0) - mean) / variance.sqrt()
                 noises[index] = noise.cpu()

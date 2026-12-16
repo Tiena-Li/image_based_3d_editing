@@ -3,6 +3,7 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import nn, einsum
+from torch.utils.checkpoint import checkpoint as torch_checkpoint
 from einops import rearrange, repeat
 from typing import Optional, Any
 
@@ -151,7 +152,6 @@ class MemoryEfficientCrossAttention(nn.Module):
 
         self.heads = heads
         self.dim_head = dim_head
-        
         self.with_ip = kwargs.get("with_ip", False)
         if self.with_ip and (context_dim is not None):
             self.to_k_ip = nn.Linear(context_dim, inner_dim, bias=False)
@@ -168,103 +168,114 @@ class MemoryEfficientCrossAttention(nn.Module):
         )
         self.attention_op: Optional[Any] = None
 
-    def forward(self, x, context=None, mask=None, source=None, attn_alpha=0.0): # attn1: x [1, 5120, 320], attn2: x [5, 1024, 320]
-        q = self.to_q(x)
-        
-        has_ip = self.with_ip and (context is not None) # attn1: self-attn no context, attn2: cross-attn context [5, 93, 1024]
-        if has_ip: # here is to seperate text token and img token, if has img_cond
-            # context dim [(b frame_num), (77 + img_token), 1024], 77 is the num of text token, 16 is the num of img token, 1024 is dim_num of token
-            token_len = context.shape[1] # 93
-            context_ip = context[:, -self.ip_dim:, :] # [5, 16, 1024]
-            k_ip = self.to_k_ip(context_ip) # [5, 16, 320]
-            v_ip = self.to_v_ip(context_ip) # [5, 16, 320]
-            context = context[:, :(token_len - self.ip_dim), :] # [5, 77, 1024]
-
-        context = default(context, x)
-        k = self.to_k(context) # attn2: k [5, 77, 320]
-        v = self.to_v(context) # attn2: v [5, 77, 320]
-
-        b, _, _ = q.shape # attn2: q [5, 1024, 320]
-        q, k, v = map( # attn1: [5, 5120, 64], attn2: q [5, 1024, 320] -> [25, 1024, 64], k [5, 77, 320]->[25, 77, 64], v [5, 77, 320]->[25, 77, 64]
-            lambda t: t.unsqueeze(3)
-            .reshape(b, t.shape[1], self.heads, self.dim_head)
+    def _split_heads(self, t):
+        """Flatten heads into the batch dimension for xFormers."""
+        b, n, _ = t.shape
+        return (
+            t.reshape(b, n, self.heads, self.dim_head)
             .permute(0, 2, 1, 3)
-            .reshape(b * self.heads, t.shape[1], self.dim_head)
-            .contiguous(),
-            (q, k, v),
+            .reshape(b * self.heads, n, self.dim_head)
+            .contiguous()
         )
+
+    def mixed_attention(
+        self, q, k, v, source_q=None, source_k=None, alpha=0.0,
+        *, branch="main",
+    ):
+        """Blend attention maps using target values for both terms."""
+        def attend(query, key):
+            return xformers.ops.memory_efficient_attention(
+                query, key, v, attn_bias=None, op=self.attention_op
+            )
+
+        if alpha == 1:
+            q, k = source_q, source_k
+
+        out = attend(q, k)
+
+        if 0 < alpha < 1:
+            source_out = attend(source_q, source_k)
+            out = torch.lerp(out, source_out, alpha)
 
         recorder = getattr(self, "_attention_recorder", None)
+        if recorder is not None:
+            recorder(self, q, k, branch, v=v, av=out)
 
-        # actually compute the attention, what we cannot get enough of
-        out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
-            q, k, v, attn_bias=None, op=self.attention_op
+        return out
+
+    def forward(self, x, context=None, mask=None, source=None, source_context=None, attn_alpha=0.0,
+                ip_attn_alpha=0.0
+    ):
+        """Transfer self-attention or only the image branch of cross-attention."""
+        if mask is not None:
+            raise NotImplementedError
+
+        if not (0 <= attn_alpha <= 1 and 0 <= ip_attn_alpha <= 1):
+            raise ValueError("Attention weights must be in [0, 1]")
+
+        has_ip = self.with_ip and self.ip_dim > 0 and context is not None
+
+        if attn_alpha and context is not None:
+            raise ValueError("attn_alpha is only for self-attention")
+        if ip_attn_alpha and (
+            not has_ip or not isinstance(source_context, torch.Tensor)
+            or source_context.shape != context.shape
+            or source_context.device != context.device
+            or source_context.dtype != context.dtype
+        ):
+            raise ValueError("Expected aligned source and target image conditioning")
+
+        source_q = None
+        if attn_alpha or ip_attn_alpha:
+            if (not isinstance(source, torch.Tensor) or source.shape != x.shape
+                    or source.dtype != x.dtype or source.device != x.device):
+                raise ValueError("Source must match x in shape, dtype and device")
+            source_q = self._split_heads(self.to_q(source))
+
+        if has_ip:
+            context_ip = context[:, -self.ip_dim:, :]
+            context = context[:, :-self.ip_dim, :]
+
+        context = default(context, x)
+        v = self._split_heads(self.to_v(context))
+
+        # Only full self-attention transfer can skip target Q and K.
+        # Text attention still needs both when switching the image map.
+        q = k = source_k = None
+        if attn_alpha < 1:
+            q = self._split_heads(self.to_q(x))
+            k = self._split_heads(self.to_k(context))
+
+        if attn_alpha > 0:
+            source_k = self._split_heads(self.to_k(source))
+
+        out = self.mixed_attention(
+            q, k, v, source_q, source_k, alpha=attn_alpha,
         )
 
-        if attn_alpha > 0.0:
-            if attn_alpha > 1.0:
-                raise ValueError("attn_alpha cannot be more than 1")
-            if source is None:
-                raise ValueError("source cannot be empty with attn_alpha > 0")
-            source_q = self.to_q(source)
-            source_k = self.to_k(source)
-            source_q, source_k = map(
-                        lambda t: t.unsqueeze(2)
-                        .reshape(b, t.shape[1], self.heads, self.dim_head)
-                        .permute(0, 2, 1, 3)
-                        .reshape(b * self.heads, t.shape[1], self.dim_head)
-                        .contiguous(),
-                        (source_q, source_k),
-                    )
-            source_based_out = xformers.ops.memory_efficient_attention( # attn1: out [5, 5120, 64], attn2: out [25, 1024, 64]
-                source_q, source_k, v, attn_bias=None, op=self.attention_op
-            )
-            out = torch.lerp(out, source_based_out, attn_alpha)
-            
-        if recorder is not None:
-            recorder(self, q, k, "main", v=v, av=out)
-        
         if has_ip:
-            k_ip, v_ip = map( # [5, 16, 320] -> [25, 16, 64]
-                lambda t: t.unsqueeze(3) # k_ip, v_ip from above [5, 16, 320], 320 = 5 heads × 64
-                .reshape(b, t.shape[1], self.heads, self.dim_head) # [5, 16, 320] -> [5, 16, 5, 64]
-                .permute(0, 2, 1, 3) # [5, 5, 16, 64]: [frame_num, head, img_cond_token, head_dim]
-                .reshape(b * self.heads, t.shape[1], self.dim_head) # [25, 16, 64], 25 = 5 * 5
-                .contiguous(),
-                (k_ip, v_ip),
+            v_ip = self._split_heads(self.to_v_ip(context_ip))
+
+            # Always keep target image values, even at full transfer.
+            k_ip = source_k_ip = None
+            if ip_attn_alpha < 1:
+                k_ip = self._split_heads(self.to_k_ip(context_ip))
+
+            if ip_attn_alpha > 0:
+                source_ip = source_context[:, -self.ip_dim:, :]
+                source_k_ip = self._split_heads(self.to_k_ip(source_ip))
+
+            out_ip = self.mixed_attention(
+                q, k_ip, v_ip, source_q, source_k_ip,
+                alpha=ip_attn_alpha, branch="image",
             )
-            # actually compute the attention, what we cannot get enough of
-            out_ip = xformers.ops.memory_efficient_attention( # [25, 1024, 64]
-                q, k_ip, v_ip, attn_bias=None, op=self.attention_op
-            )
-            if recorder is not None:
-                recorder(self, q, k_ip, "image", v=v_ip, av=out_ip)
             out = out + self.ip_weight * out_ip
-            
 
-        # attn1
-        # Q/K/V: [5, 5120, 64]
-        # attention Q @ K:[5, 5120, 64] @ [5, 64, 5120] → [5, 5120, 5120]
-        # out = attention @ V: [5, 5120, 5120] @ [5, 5120, 64] → [5, 5120, 64]
-
-        # attn2
-        # Q: [25, 1024, 64]
-        # txt branch
-        # K/V: [25, 77, 64]
-        # attention Q @ Kᵀ: [25, 1024, 64] @ [25, 64, 77] → [25, 1024, 77]
-        # out = attention @ V: [25, 1024, 77] @ [25, 77, 64] → [25, 1024, 64]
-        # img branch
-        # K_ip/V_ip: [25, 16, 64]
-        # attention Q @ K_ipᵀ: [25, 1024, 64] @ [25, 64, 16] → [25, 1024, 16]
-        # out_ip = attention @ V_ip: [25, 1024, 16] @ [25, 16, 64] → [25, 1024, 64]
-
-        if exists(mask):
-            raise NotImplementedError
-        out = ( # attn1: [1, 5120, 320], attn2: [5, 1024, 320]
-            out.unsqueeze(0)
-            .reshape(b, self.heads, out.shape[1], self.dim_head)
+        b, n, _ = x.shape
+        out = (
+            out.reshape(b, self.heads, n, self.dim_head)
             .permute(0, 2, 1, 3)
-            .reshape(b, out.shape[1], self.heads * self.dim_head)
+            .reshape(b, n, self.heads * self.dim_head)
         )
         return self.to_out(out)
 
@@ -406,12 +417,21 @@ class SpatialTransformer(nn.Module):
 
 
 class BasicTransformerBlock3D(BasicTransformerBlock):
-    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None):
-        return checkpoint(
-            self._forward, (x, context, num_frames, attn1_alpha, source), self.parameters(), self.checkpoint
-        )
+    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None,
+                attn2_kwargs=None, return_attn2_input=False):
+        if self.disable_self_attn or attn1_alpha is None:
+            attn1_alpha = 0.0
+        if self.disable_self_attn:
+            # Cross-attention uses a separate context for each frame.
+            num_frames = 1
+        args = (x, context, num_frames, attn1_alpha, source,
+                attn2_kwargs, return_attn2_input)
+        if self.checkpoint and torch.is_grad_enabled():
+            return torch_checkpoint(self._forward, *args, use_reentrant=False)
+        return self._forward(*args)
 
-    def _forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None):
+    def _forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, source=None,
+                 attn2_kwargs=None, return_attn2_input=False):
         x = rearrange(x, "(b f) l c -> b (f l) c", f=num_frames).contiguous()
         if source is not None and attn1_alpha:
             source = self.norm1(rearrange(source, "(b f) l c -> b (f l) c", f=num_frames))
@@ -420,9 +440,11 @@ class BasicTransformerBlock3D(BasicTransformerBlock):
             source=source, attn_alpha=attn1_alpha,
         ) + x
         x = rearrange(x, "b (f l) c -> (b f) l c", f=num_frames).contiguous()
-        x = self.attn2(self.norm2(x), context=context) + x
+        # Reuse the normalized source features after the attn1 residual.
+        attn2_input = self.norm2(x)
+        x = self.attn2(attn2_input, context=context, **(attn2_kwargs or {})) + x
         x = self.ff(self.norm3(x)) + x
-        return x
+        return (x, attn2_input) if return_attn2_input else x
 
 
 class SpatialTransformer3D(nn.Module):
@@ -477,7 +499,7 @@ class SpatialTransformer3D(nn.Module):
             self.proj_out = zero_module(nn.Linear(in_channels, inner_dim))
         self.use_linear = use_linear
 
-    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0):
+    def forward(self, x, context=None, num_frames=1, attn1_alpha=0.0, attn2_image_alpha=0.0):
         # note: if no context is given, cross-attention defaults to self-attention
         if not isinstance(context, list):
             context = [context]
@@ -490,14 +512,31 @@ class SpatialTransformer3D(nn.Module):
         if self.use_linear:
             x = self.proj_in(x)
         for i, block in enumerate(self.transformer_blocks):
-            if attn1_alpha and not block.disable_self_attn:
+            if (attn1_alpha and not block.disable_self_attn) or attn2_image_alpha:
                 if b % (2 * num_frames):
-                    raise ValueError("attn1 transfer expects a paired [sources, targets] U-Net batch")
+                    raise ValueError("Attention transfer expects a paired [sources, targets] U-Net batch")
                 source, target = x.chunk(2)
                 src_ctx, tgt_ctx = context[i].chunk(2) if context[i] is not None else (None, None)
-                next_source = block(source, context=src_ctx, num_frames=num_frames)
-                target = block(target, context=tgt_ctx, num_frames=num_frames,
-                               source=source, attn1_alpha=attn1_alpha)
+
+                attn2_kwargs = None
+                if attn2_image_alpha:
+                    next_source, source_attn2 = block(
+                        source, context=src_ctx, num_frames=num_frames,
+                        return_attn2_input=True,
+                    )
+                    attn2_kwargs = dict(
+                        source=source_attn2,
+                        source_context=src_ctx,
+                        ip_attn_alpha=attn2_image_alpha,
+                    )
+                else:
+                    next_source = block(source, context=src_ctx, num_frames=num_frames)
+
+                target = block(
+                    target, context=tgt_ctx, num_frames=num_frames,
+                    source=source, attn1_alpha=attn1_alpha,
+                    attn2_kwargs=attn2_kwargs,
+                )
                 x = torch.cat((next_source, target))
             else:
                 x = block(x, context=context[i], num_frames=num_frames)

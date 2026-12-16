@@ -169,8 +169,11 @@ class LatentDiffusionInterface(nn.Module):
             * x_t
         )
 
-    def apply_model(self, x_noisy, t, cond, **kwargs):
+    def apply_model(self, x_noisy, t, cond, *, source=None, **kwargs):
+        """Predict noise for x_noisy, optionally using aligned source latents for attn1."""
         assert isinstance(cond, dict), "cond has to be a dictionary"
+        if source is not None:
+            kwargs["source"] = source
         return self.model(x_noisy, t, **cond, **kwargs)
 
     def get_learned_conditioning(self, prompts: List[str]):
