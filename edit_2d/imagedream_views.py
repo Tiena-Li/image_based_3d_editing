@@ -1,6 +1,7 @@
 """Shared ImageDream inputs and outputs, independent of the inversion method."""
 import os
 import sys
+from inspect import signature
 from pathlib import Path
 
 import numpy as np
@@ -28,8 +29,14 @@ def resolve_imagedream_checkpoint(root, checkpoint=None):
     return path
 
 
+def unconditional_condition(model, cond):
+    """Empty text and image guidance with unchanged cameras."""
+    return dict(cond, context=model.get_learned_conditioning([""]).repeat(5, 1, 1),
+                ip=torch.zeros_like(cond["ip"]), ip_img=torch.zeros_like(cond["ip_img"]))
+
+
 class ImageDreamViews:
-    def __init__(self, args):
+    def __init__(self, args, model=None):
         if args.inversion_steps is not None and not 2 <= args.inversion_steps <= 1000:
             raise ValueError("Inversion steps must be between 2 and 1000")
         paths = [args.source_views / f"rgb_{index:03d}.png" for index in range(4)]
@@ -37,20 +44,25 @@ class ImageDreamViews:
             if not path.is_file():
                 raise ValueError(f"Missing source render: {path}")
         root = resolve_imagedream_root(args.imagedream_root)
-        checkpoint = resolve_imagedream_checkpoint(root, args.imagedream_checkpoint)
-        sys.path.insert(0, str(root))
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
         from imagedream.camera_utils import get_camera
-        from imagedream.model_zoo import build_model
 
+        if model is None:
+            checkpoint = resolve_imagedream_checkpoint(root, args.imagedream_checkpoint)
+            from imagedream.model_zoo import build_model
+
+            model = build_model(IMAGEDREAM_MODEL, ckpt_path=str(checkpoint)).cuda().float().eval()
+            model.device = "cuda:0"
+        self.model = model
         self.out = args.out
-        self.model = build_model(IMAGEDREAM_MODEL, ckpt_path=str(checkpoint)).cuda().float().eval()
-        self.model.device = "cuda:0"
         self.images = [self.load(path) for path in paths]
         self.target = self.load(args.new_image) if args.new_image is not None else None
         self.latent = self.encode(self.images)
         self.betas = self.model.betas.cpu().numpy()
+        camera = get_camera(4, elevation=40, azimuth_start=15, extra_view=True)
         self.common = dict(context=self.model.get_learned_conditioning([args.source_prompt or ""]).repeat(5, 1, 1),
-                           camera=get_camera(4, elevation=40, azimuth_start=15, extra_view=True).cuda(), num_frames=5)
+                           camera=camera.to(self.latent.device), num_frames=5)
         self.source_cond = self.condition(self.images[0], self.latent[:1])
         self.target_cond = self.condition(self.target, self.encode([self.target])) if self.target is not None else None
         self.attention = None
@@ -67,19 +79,36 @@ class ImageDreamViews:
         return Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba).convert("RGB").resize((256, 256), Image.Resampling.LANCZOS)
 
     def encode(self, frames):
-        pixels = torch.from_numpy(np.asarray(frames, dtype=np.float32) / 127.5 - 1).permute(0, 3, 1, 2).cuda()
-        return self.model.encode_first_stage(pixels).mode() * self.model.scale_factor
+        pixels = torch.from_numpy(np.asarray(frames, dtype=np.float32) / 127.5 - 1).permute(0, 3, 1, 2)
+        return self.model.encode_first_stage(pixels.to(self.model.betas.device)).mode() * self.model.scale_factor
 
     def condition(self, image, reference):
         return dict(self.common, ip=self.model.get_learned_image_conditioning(image).repeat(5, 1, 1), ip_img=reference)
 
-    def predict(self, value, step, conditioning):
+    def predict(self, value, step, conditioning, *, source=None, **kwargs):
         if self.attention is not None:
             branch = ("source" if conditioning is self.source_cond else
                       "target" if conditioning is self.target_cond else "unconditional")
             self.attention.begin_prediction(step, branch)
         batch = torch.cat((value, torch.zeros_like(value[:1])))
-        return self.model.apply_model(batch, step.repeat(5).cuda(), conditioning)[:4]
+        if source is not None:
+            kwargs["source"] = torch.cat((source, torch.zeros_like(source[:1])))
+        return self.model.apply_model(batch, step.repeat(5).to(value.device), conditioning, **kwargs)[:4]
+
+    def predict_pair(self, source, target, step, alpha):
+        """Predict both branches with four views and their own reference in slot five."""
+        # Upstream ImageDream silently ignores unknown U-Net kwargs.
+        if "source" not in signature(self.model.model.diffusion_model.forward).parameters:
+            raise ValueError("attn1 control requires the bundled ImageDream U-Net or a patched --imagedream-root")
+        reference_slot = torch.zeros_like(source[:1])
+        target_frames = torch.cat((target, reference_slot))
+        source_frames = torch.cat((source, reference_slot))
+        source_prediction, target_prediction = self.model.apply_model(
+            target_frames, step.expand(len(target_frames)).to(target.device), self.target_cond,
+            source=source_frames, source_cond=self.source_cond,
+            attn1_alpha=alpha, return_source=True,
+        )
+        return source_prediction[:4], target_prediction[:4]
 
     def set_attention_phase(self, phase):
         if self.attention is not None:

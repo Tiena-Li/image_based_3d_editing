@@ -1,7 +1,16 @@
-"""MIEdit SA-Solver on the ImageDream VP schedule, with four camera views."""
+"""MIEdit SA-Solver and four-view editing for ImageDream."""
+import sys
+
 import torch
 
-from .ddim_inversion import ImageDreamDDIMInversion, _prepare_mask
+from .imagedream_views import resolve_imagedream_root
+
+if "imagedream" not in sys.modules:
+    root = str(resolve_imagedream_root())
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+from imagedream.ldm.models.diffusion.ddim_inversion import ImageDreamDDIMInversion, _prepare_mask
 
 
 class ImageDreamSAInversion(ImageDreamDDIMInversion):
@@ -9,51 +18,82 @@ class ImageDreamSAInversion(ImageDreamDDIMInversion):
 
     method = "sa"
 
-    def __init__(self, model, steps=27):
+    def __init__(self, model=None, steps=27, *, predict=None, betas=None):
         from MIEdit.scheduling_MIEdit_SD3_5 import SASolverScheduler
 
-        if model.parameterization != "eps":
-            raise ValueError("SA requires epsilon prediction")
-        if not 2 <= steps <= model.num_timesteps:
-            raise ValueError("SA needs between 2 and model.num_timesteps steps")
+        if model is not None:
+            if predict is not None or betas is not None:
+                raise ValueError("Supply either model or predict and betas")
+            if model.parameterization != "eps":
+                raise ValueError("SA requires epsilon prediction")
+            betas = model.betas
+        elif not callable(predict) or betas is None:
+            raise ValueError("SA requires a model or both predict and betas")
+        if not 2 <= steps <= len(betas):
+            raise ValueError("SA needs between 2 and len(betas) steps")
         self.model = model
+        self.predict = predict
         self.steps = steps
         self.sampler = SASolverScheduler(
-            trained_betas=model.betas.detach().cpu().numpy(),
-            num_train_timesteps=model.num_timesteps,
+            trained_betas=torch.as_tensor(betas).detach().cpu().numpy(),
+            num_train_timesteps=len(betas),
             use_flow_sigmas=False, prediction_type="epsilon",
         )
         self.sampler.set_timesteps(steps)
+        self._init_schedules()
+
+    def _model_input(self, z):
+        # A custom predictor takes four views and handles its own reference slot.
+        return z if self.predict is not None else super()._model_input(z)
+
+    def _eps(self, z, t, cond, uncond, guidance, cond_kwargs=None):
+        if guidance != 1 and uncond is None:
+            raise ValueError("CFG requires uncond")
+        if self.predict is None:
+            return super()._eps(z, t, cond, uncond, guidance, cond_kwargs)
+        if guidance == 1:
+            return self.predict(z, t, cond, **(cond_kwargs or {}))
+        baseline = self.predict(z, t, uncond)
+        prediction = self.predict(z, t, cond, **(cond_kwargs or {}))
+        return baseline + guidance * (prediction - baseline)
 
     @property
     def timesteps(self):
         return self.sampler.timesteps.flip(0).tolist()
+
+    def _inversion_timesteps(self):
+        # SA evaluates each noisy view in path[1:] at its own timestep.
+        return self.timesteps
 
     @property
     def clean_endpoint_alpha(self):
         return 1.0
 
     @torch.no_grad()
-    def invert(self, z0, cond, uncond=None, guidance=1.0, *, generator=None):
-        """Return zT, clean-to-noisy trajectory and (predictor, corrector) noises."""
+    def invert(self, z0, cond, uncond=None, guidance=1.0, *, generator=None,
+               source=None, source_cond=None):
+        """Return zT, clean-to-noisy trajectory and (predictor, corrector) noises.
+
+        For attention transfer, align source with trajectory[1:].
+        """
         if z0.ndim != 4 or z0.shape[:2] != (4, 4):
             raise ValueError("Expected z0 of shape [4,4,H,W]")
-        if guidance != 1 and uncond is None:
-            raise ValueError("CFG requires uncond")
         scheduler = self.sampler
         scheduler.set_timesteps(self.steps, device=z0.device)
         times = scheduler.timesteps.flip(0)
+        params = self._step_params("inversion", z0, uncond, guidance, source, source_cond)
         alpha = scheduler.alphas_cumprod[times.cpu()].to(z0).view(-1, 1, 1, 1, 1)
         # SA uses a single shared noise sample across the forward trajectory.
         noise = torch.randn(z0.shape, generator=generator, device=z0.device, dtype=z0.dtype)
         path = torch.cat((z0[None], alpha.sqrt() * z0 + (1 - alpha).sqrt() * noise))
-        predictions = [
-            scheduler.convert_model_output(
-                self._eps(z, t, cond, uncond, guidance), sample=z,
+        predictions = []
+        for i, (t, z) in enumerate(zip(times, path[1:])):
+            scale, cond_kwargs = next(params)
+            eps = self._eps(z, t, cond, uncond, scale, cond_kwargs)
+            predictions.append(scheduler.convert_model_output(
+                eps, sample=z,
                 timestep=t[None], k=self.steps - i - 1,
-            )
-            for i, (t, z) in enumerate(zip(times, path[1:]))
-        ]
+            ))
         endpoints = torch.cat((times.new_zeros(1), times))
         predictor, corrector = [], []
         for i in range(self.steps):
@@ -70,10 +110,11 @@ class ImageDreamSAInversion(ImageDreamDDIMInversion):
     def reconstruct(self, zT, cond, uncond=None, guidance=1.0, *, noises,
                     mask=None, x0=None, trajectory=None, mask_start_step=1,
                     mask_first_step_only=False, return_trajectory=False,
-                    on_clean_prediction=None):
-        """White preserves the supplied clean-to-noisy path. Return a replay path on request."""
-        if guidance != 1 and uncond is None:
-            raise ValueError("CFG requires uncond")
+                    on_clean_prediction=None, phase="restore", source=None, source_cond=None):
+        """White preserves the clean-to-noisy trajectory. Return a replay path on request.
+
+        Attention source follows model call order, e.g. trajectory[1:].flip(0).
+        """
         if not 1 <= mask_start_step <= self.steps:
             raise ValueError("Mask start step must be within the denoising steps")
         if noises is None or len(noises) != 2 or any(n.shape != (self.steps, *zT.shape) for n in noises):
@@ -87,10 +128,12 @@ class ImageDreamSAInversion(ImageDreamDDIMInversion):
         predictor, corrector = (n.to(zT) for n in noises)
         scheduler = self.sampler
         scheduler.set_timesteps(self.steps, device=zT.device)
+        params = self._restore_params(phase, zT, uncond, guidance, source, source_cond)
         value = zT
         path = [zT] if return_trajectory else None
         for i, step in enumerate(scheduler.timesteps):
-            prediction = self._eps(value, step, cond, uncond, guidance)
+            scale, cond_kwargs = next(params)
+            prediction = self._eps(value, step, cond, uncond, scale, cond_kwargs)
             if on_clean_prediction is not None:
                 alpha = scheduler.alphas_cumprod[int(step)].to(value)
                 clean = (value - (1 - alpha).sqrt() * prediction) / alpha.sqrt()
@@ -101,8 +144,8 @@ class ImageDreamSAInversion(ImageDreamDDIMInversion):
                 noise2=corrector[-i] if i else 0,
             ).prev_sample
             if keep is not None and i + 1 >= mask_start_step and (not mask_first_step_only or i == 0):
-                source = x0 if i == self.steps - 1 else trajectory[-2-i]
-                value = torch.lerp(value, source.to(value), keep)
+                preserved = x0 if i == self.steps - 1 else trajectory[-2-i]
+                value = torch.lerp(value, preserved.to(value), keep)
             if path is not None:
                 path.append(value)
         if not torch.isfinite(value).all():
@@ -110,11 +153,6 @@ class ImageDreamSAInversion(ImageDreamDDIMInversion):
         if path is not None:
             return value, torch.stack(path[::-1]).cpu()
         return value
-
-"""Rendered-view and callback entry points for ImageDream SA inversion."""
-import sys
-
-import torch
 
 
 @torch.inference_mode()
@@ -155,13 +193,6 @@ def edit_rendered_views(views, args):
 def invert_and_edit(latent, predict, source_cond, target_cond, betas, steps, seed, mask=None,
                     mask_first_step_only=False, on_clean_prediction=None, mask_start_step=1, on_phase=None):
     """Use the caller's prediction function, including any CFG it applies."""
-    if "imagedream" not in sys.modules:
-        from edit_2d.imagedream_views import resolve_imagedream_root
-        root = str(resolve_imagedream_root())
-        if root not in sys.path:
-            sys.path.insert(0, root)
-    from imagedream.ldm.models.diffusion.sa_inversion import ImageDreamSAInversion
-
     inverter = ImageDreamSAInversion(predict=predict, betas=betas, steps=steps)
     generator = torch.Generator(device=latent.device).manual_seed(seed)
     if on_phase is not None:
